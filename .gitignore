@@ -1,0 +1,7 @@
+node_modules/
+dist/
+build/
+.mygo/
+.setup-build-out/
+cmd/setup/payload.exe.gz
+*.exe
