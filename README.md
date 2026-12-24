@@ -148,13 +148,11 @@ snap-translate/
 
 ### 方式一：普通用户直接安装使用（推荐）
 
-前往本仓库的 **[Releases](../../releases)** 页面下载：
+前往本仓库的 **[Releases](../../releases)** 页面下载单文件安装程序 **`SnapTranslate-Setup-1.0.0.exe`**（~15.5 MB）：
 
-1. **安装版（推荐）**：下载 `SnapTranslate-Setup-1.0.0.exe`（~15.5 MB）
-   - 双击即可图形化安装到 `%LocalAppData%\SnapTranslate`，无需管理员权限，自动创建桌面与开始菜单快捷方式，可选勾选开机自启。
-   - 如需卸载，直接在 Windows「设置 → 应用」中卸载即可干净移除程序与快捷方式。
-2. **便携免安装版**：下载 `SnapTranslate.exe`（~12.7 MB）
-   - 单文件独立运行，双击即用，无需解压或携带额外配置文件。
+- 双击即可打开图形化安装向导，一键安装至 `%LocalAppData%\SnapTranslate`，**无需管理员 UAC 权限**。
+- 自动创建桌面与开始菜单快捷方式，安装时可按需勾选「开机自启（静默驻留托盘）」。
+- 如需卸载，直接在 Windows「设置 → 应用」中点击卸载，即可干净移除程序、快捷方式与自启项。
 
 > **运行前提**：Windows 10 / 11 (64-bit)，系统内置或已安装 Microsoft Edge WebView2 Runtime（Windows 11 默认自带）。
 
