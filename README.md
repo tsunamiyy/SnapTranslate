@@ -55,34 +55,42 @@
 
 ```mermaid
 flowchart TB
-    subgraph UI["前端视图层 (Vue 3 + TypeScript + GSAP · WebView2)"]
-        Main["MainStudio.vue<br/>双语工作台 / 历史 / 设置"]
-        Overlay["OverlayView.vue<br/>预热全屏截图与标注层"]
-        Pin["PinView.vue<br/>多实例置顶贴图悬浮窗"]
-        Render["inplaceRenderer.ts<br/>3× HiDPI 原位覆写渲染"]
-        Pipe["ocrPipeline.ts<br/>统一 OCR + 翻译调度入口"]
+    subgraph UI["前端视图层 Vue 3 + TypeScript + GSAP"]
+        Main["MainStudio.vue - 工作台 / 历史 / 设置"]
+        Overlay["OverlayView.vue - 预热截屏与标注层"]
+        Pin["PinView.vue - 多实例置顶贴图窗"]
+        Render["inplaceRenderer.ts - 3x 原位覆写渲染"]
+        Pipe["ocrPipeline.ts - 统一 OCR 与翻译调度"]
     end
 
-    subgraph Bridge["MyGo 类型安全 IPC 桥接层 (零 CGO)"]
-        RPC["自动生成 TS Bindings (src/mygo.ts)"]
-        Events["强类型后端事件推送<br/>overlay-capture / translation-record / notice"]
+    subgraph Bridge["MyGo 类型安全 IPC 桥接层 零 CGO"]
+        RPC["TS Bindings - src/mygo.ts"]
+        Events["后端事件推送 - capture / record / notice"]
     end
 
-    subgraph Core["Go 核心服务层 (internal/app)"]
-        Service["Service 编排中心<br/>多窗口管理 / 全局热键 / 托盘 / 历史"]
+    subgraph Core["Go 核心服务层 internal/app"]
+        Service["Service 编排中心 - 多窗口 / 热键 / 托盘 / 历史"]
     end
 
-    subgraph Modules["纯 Go 系统与能力模块 (internal/*)"]
-        Cap["capture<br/>Win32 GDI 物理抓屏与边界取色"]
-        Clip["clipboard<br/>Win32 DIB/PNG/Text 剪贴板"]
-        OCR["ocr<br/>常驻隐藏 WinRT OCR Worker"]
-        Trans["translate<br/>Bing / 有道 / Google / MyMemory / LLM / Vision"]
-        Cfg["config<br/>%AppData%/SnapTranslate/config.json"]
-        Auto["autostart<br/>HKCU Run 注册表静默自启"]
+    subgraph Modules["纯 Go 系统与能力模块 internal"]
+        Cap["capture - Win32 GDI 物理抓屏与取色"]
+        Clip["clipboard - Win32 剪贴板图片与文本"]
+        OCR["ocr - 常驻隐藏 WinRT OCR Worker"]
+        Trans["translate - Bing / 有道 / Google / MyMemory / LLM / Vision"]
+        Cfg["config - AppData 配置持久化"]
+        Auto["autostart - HKCU 注册表静默自启"]
     end
 
-    UI <--> Bridge
-    Bridge <--> Core
+    Main --> Pipe
+    Overlay --> Pipe
+    Pin --> Pipe
+    Main --> Render
+    Pin --> Render
+    Pipe --> RPC
+    RPC --> Service
+    Service --> Events
+    Events --> Main
+    Events --> Overlay
     Service --> Cap
     Service --> Clip
     Service --> OCR
@@ -97,13 +105,13 @@ flowchart TB
 flowchart LR
     A["全局快捷键 Alt+T"] --> B["Win32 GDI 物理抓屏"]
     B --> C["预热 Overlay 选区裁剪"]
-    C --> D{"OCR 引擎"}
-    D -- "Windows 离线 OCR" --> E["2× 放大 + 24px 留白<br/>WinRT 识别 + 噪点过滤"]
-    D -- "AI 视觉 OCR (两段式)" --> F["Vision LLM 纯文本转写"]
-    D -- "AI 视觉 OCR (一步直译)" --> G["Vision LLM 图像直译"]
-    E --> H["选定翻译引擎<br/>Bing / 有道 / Google / MyMemory / LLM"]
+    C --> D{"选择 OCR 引擎"}
+    D -->|Windows 离线 OCR| E["2x 放大与留白 + WinRT 识字"]
+    D -->|AI 视觉两段式| F["Vision LLM 纯文本转写"]
+    D -->|AI 视觉一步直译| G["Vision LLM 图像直译"]
+    E --> H["选定翻译引擎 Bing / 有道 / Google / LLM"]
     F --> H
-    H --> I["边界采样 + 3× Canvas 原位覆写<br/>写入工作台 / 悬浮贴图"]
+    H --> I["边界采样 + 3x 原位覆写渲染"]
     G --> I
 ```
 
