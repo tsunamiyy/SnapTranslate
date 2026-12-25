@@ -42,8 +42,8 @@ func main() {
 	mygo.App.WhenReady(func() {
 		mygo.NewWindow(mygo.WindowOptions{
 			Title:           title,
-			Width:           520,
-			Height:          490,
+			Width:           540,
+			Height:          560,
 			DisableResize:   true,
 			DisableMaximize: true,
 			BackgroundColor: "#f7f7f8",
