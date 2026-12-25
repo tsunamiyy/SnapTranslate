@@ -49,6 +49,7 @@ export interface Config {
   saveDir: string;
   autoCopyResult: boolean;
   autoStart: boolean;
+  onboardingCompleted: boolean;
 }
 
 /** CursorPos represents the live cursor position relative to the active capture monitor (physical px). */
@@ -222,6 +223,8 @@ export const Service = {
   saveImageDialog: bind<[string, string], string>("Service.SaveImageDialog", (imageDataURL: string, suggestedName: string) => [imageDataURL, suggestedName]),
   /** SetAutoStart immediately toggles Windows login auto-start (silent tray mode). */
   setAutoStart: bind<[boolean], boolean>("Service.SetAutoStart", (enabled: boolean) => [enabled]),
+  /** SetOnboardingCompleted persists whether the first-run guided tour has been completed. */
+  setOnboardingCompleted: bind<[boolean], void>("Service.SetOnboardingCompleted", (completed: boolean) => [completed]),
   /** SetPinOpacity updates the translucency of a floating pin window (0.3 ~ 1.0). */
   setPinOpacity: bind<[string, number], number>("Service.SetPinOpacity", (id: string, opacity: number) => [id, opacity]),
   /** ShowMainWindow brings the main studio window to the foreground. */

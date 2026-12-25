@@ -3,6 +3,7 @@ import gsap from "gsap";
 import { Flip } from "gsap/Flip";
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import AppIcon, { type IconName } from "../components/AppIcon.vue";
+import OnboardingTour, { type TourStep } from "../components/OnboardingTour.vue";
 import SegmentedSwitch, { type SegmentOption } from "../components/SegmentedSwitch.vue";
 import ThemeSkyTransition from "../components/ThemeSkyTransition.vue";
 import ToggleSwitch from "../components/ToggleSwitch.vue";
@@ -394,6 +395,7 @@ const cfg = ref<Config>({
   saveDir: "",
   autoCopyResult: false,
   autoStart: false,
+  onboardingCompleted: false,
 });
 const configPath = ref("");
 const hotkeyStatus = ref<HotkeyStatus>({
@@ -952,6 +954,161 @@ function onSourceKeyDown(e: KeyboardEvent) {
 
 let offRecord: (() => void) | null = null;
 let offNotice: (() => void) | null = null;
+let autoTourTimer: number | null = null;
+let onFirstVisibleForTour: (() => void) | null = null;
+
+const tourOpen = ref(false);
+
+const tourSteps = computed<TourStep[]>(() => {
+  const s = t.value.tour.steps;
+  return [
+    {
+      id: "welcome",
+      title: s.welcomeTitle,
+      description: s.welcomeDesc,
+      icon: "sparkles",
+      nav: "translate",
+      placement: "center",
+      welcomePills: [
+        t.value.tour.welcomePill1,
+        t.value.tour.welcomePill2,
+        t.value.tour.welcomePill3,
+      ],
+    },
+    {
+      id: "quick-tools",
+      title: s.quickToolsTitle,
+      description: s.quickToolsDesc,
+      icon: "scan-text",
+      target: '[data-tour="quick-tools"]',
+      nav: "translate",
+      placement: "bottom",
+      padding: 8,
+      radius: 12,
+      shortcuts: [
+        cfg.value.shortcutTranslate,
+        cfg.value.shortcutCapture,
+        cfg.value.shortcutCapturePin,
+        "Ctrl+V",
+      ],
+    },
+    {
+      id: "lang-bar",
+      title: s.langBarTitle,
+      description: s.langBarDesc,
+      icon: "languages",
+      target: '[data-tour="lang-bar"]',
+      nav: "translate",
+      placement: "bottom",
+      padding: 8,
+      radius: 12,
+    },
+    {
+      id: "workspace",
+      title: s.workspaceTitle,
+      description: s.workspaceDesc,
+      icon: "eye",
+      target: '[data-tour="translator-card"]',
+      nav: "translate",
+      placement: "top",
+      padding: 8,
+      radius: 16,
+      shortcuts: ["Ctrl+Enter"],
+    },
+    {
+      id: "shortcuts",
+      title: s.shortcutsTitle,
+      description: s.shortcutsDesc,
+      icon: "keyboard",
+      target: '[data-tour="shortcut-strip"]',
+      nav: "translate",
+      placement: "top",
+      padding: 6,
+      radius: 12,
+      shortcuts: [
+        cfg.value.shortcutCapture,
+        cfg.value.shortcutTranslate,
+        cfg.value.shortcutCapturePin,
+        cfg.value.shortcutPin,
+        "P",
+        "T",
+        "C",
+      ],
+    },
+    {
+      id: "nav-rail",
+      title: s.navRailTitle,
+      description: s.navRailDesc,
+      icon: "history",
+      target: '[data-tour="nav-rail"]',
+      nav: "translate",
+      placement: "right",
+      padding: 4,
+      radius: 14,
+    },
+    {
+      id: "settings",
+      title: s.settingsTitle,
+      description: s.settingsDesc,
+      icon: "compass",
+      target: '[data-tour="settings-tour-card"]',
+      nav: "settings",
+      placement: "top",
+      padding: 8,
+      radius: 14,
+    },
+  ];
+});
+
+function startTour() {
+  if (activeNav.value !== "translate") {
+    switchNav("translate");
+  }
+  tourOpen.value = true;
+}
+
+function onTourNavigate(nav: NavKey) {
+  switchNav(nav);
+}
+
+function completeTour(returnToTranslate: boolean) {
+  tourOpen.value = false;
+  if (!cfg.value.onboardingCompleted) {
+    cfg.value.onboardingCompleted = true;
+    void Service.setOnboardingCompleted(true);
+  }
+  if (returnToTranslate && activeNav.value !== "translate") {
+    switchNav("translate");
+  }
+}
+
+function scheduleFirstRunTour() {
+  const trigger = () => {
+    if (autoTourTimer !== null) window.clearTimeout(autoTourTimer);
+    autoTourTimer = window.setTimeout(() => {
+      autoTourTimer = null;
+      if (!cfg.value.onboardingCompleted && !tourOpen.value) {
+        startTour();
+      }
+    }, 420);
+  };
+
+  if (!document.hidden) {
+    trigger();
+    return;
+  }
+
+  onFirstVisibleForTour = () => {
+    if (!document.hidden) {
+      if (onFirstVisibleForTour) {
+        document.removeEventListener("visibilitychange", onFirstVisibleForTour);
+        onFirstVisibleForTour = null;
+      }
+      trigger();
+    }
+  };
+  document.addEventListener("visibilitychange", onFirstVisibleForTour);
+}
 
 onMounted(async () => {
   window.addEventListener("paste", onPaste);
@@ -976,7 +1133,14 @@ onMounted(async () => {
     await selectRecord(hist[0]);
   }
 
+  if (!loadedCfg.onboardingCompleted) {
+    scheduleFirstRunTour();
+  }
+
   offRecord = events.snapTranslationRecord.on(async (rec) => {
+    if (tourOpen.value) {
+      completeTour(false);
+    }
     history.value = await Service.getHistory();
     await selectRecord(rec);
     switchNav("translate");
@@ -990,6 +1154,10 @@ onMounted(async () => {
 
 onUnmounted(() => {
   window.removeEventListener("paste", onPaste);
+  if (autoTourTimer !== null) window.clearTimeout(autoTourTimer);
+  if (onFirstVisibleForTour) {
+    document.removeEventListener("visibilitychange", onFirstVisibleForTour);
+  }
   offRecord?.();
   offNotice?.();
 });
@@ -1003,7 +1171,7 @@ onUnmounted(() => {
     @drop="onDrop"
   >
     <!-- Minimalist Left Navigation Rail with GSAP Elastic Pill -->
-    <aside class="nav-rail">
+    <aside class="nav-rail" data-tour="nav-rail">
       <div class="rail-brand" :title="`${t.appName} · ${t.appSubtitle}`">
         <img src="/app-icon.png" alt="SnapTranslate" class="logo-img" draggable="false" />
       </div>
@@ -1055,7 +1223,7 @@ onUnmounted(() => {
       <!-- ==================== TRANSLATE WORKSPACE ==================== -->
       <template v-if="activeNav === 'translate'">
         <header class="workspace-header">
-          <div class="lang-bar">
+          <div class="lang-bar" data-tour="lang-bar">
             <select v-model="sourceLang" class="lang-select">
               <option v-for="l in SOURCE_LANGS" :key="l.code" :value="l.code">
                 {{ optionLabel(l, locale) }}
@@ -1085,7 +1253,7 @@ onUnmounted(() => {
             />
           </div>
 
-          <div class="quick-tools">
+          <div class="quick-tools" data-tour="quick-tools">
             <button
               class="action-btn primary"
               :title="`${t.topbar.tipSnapTranslate} (${cfg.shortcutTranslate})`"
@@ -1285,6 +1453,7 @@ onUnmounted(() => {
             ref="translatorCardRef"
             class="translator-card"
             :class="{ folded: textCollapsed }"
+            data-tour="translator-card"
           >
             <!-- Compact folded bar to expand text panes back with GSAP -->
             <div v-if="textCollapsed" class="folded-text-bar" @click="setTextCollapsed(false)">
@@ -1391,7 +1560,7 @@ onUnmounted(() => {
           </section>
 
           <!-- Subtle Shortcut Footer Strip -->
-          <footer class="shortcut-strip">
+          <footer class="shortcut-strip" data-tour="shortcut-strip">
             <button class="strip-item" @click="triggerCapture('capture')">
               <kbd>{{ cfg.shortcutCapture }}</kbd> {{ t.studio.stripCapture }}
             </button>
@@ -1753,6 +1922,19 @@ onUnmounted(() => {
               </div>
               <div class="cfg-path">{{ t.settings.configPath }}{{ configPath }}</div>
             </section>
+
+            <section class="s-card" data-tour="settings-tour-card">
+              <div class="s-row-between">
+                <div>
+                  <h3>{{ t.settings.tourTitle }}</h3>
+                  <p class="s-desc" style="margin-bottom: 0">{{ t.settings.tourDesc }}</p>
+                </div>
+                <button class="action-btn" @click="startTour">
+                  <AppIcon name="compass" :size="15" />
+                  <span>{{ t.settings.tourBtn }}</span>
+                </button>
+              </div>
+            </section>
           </div>
         </div>
       </template>
@@ -1786,6 +1968,16 @@ onUnmounted(() => {
 
     <!-- GSAP Sunrise / Sunset Theme Transition -->
     <ThemeSkyTransition ref="skyTransitionRef" />
+
+    <!-- First-Run & Replayable Spotlight Onboarding Tour -->
+    <OnboardingTour
+      :open="tourOpen"
+      :steps="tourSteps"
+      :current-nav="activeNav"
+      @navigate="onTourNavigate"
+      @finish="completeTour(true)"
+      @skip="completeTour(false)"
+    />
   </div>
 </template>
 

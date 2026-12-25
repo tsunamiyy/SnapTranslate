@@ -36,10 +36,11 @@ type Config struct {
 	LLMSystemPrompt string `json:"llmSystemPrompt"`
 
 	// In-place overlay display preferences.
-	MergeParagraphs bool   `json:"mergeParagraphs"`
-	SaveDir         string `json:"saveDir"`
-	AutoCopyResult  bool   `json:"autoCopyResult"`
-	AutoStart       bool   `json:"autoStart"`
+	MergeParagraphs     bool   `json:"mergeParagraphs"`
+	SaveDir             string `json:"saveDir"`
+	AutoCopyResult      bool   `json:"autoCopyResult"`
+	AutoStart           bool   `json:"autoStart"`
+	OnboardingCompleted bool   `json:"onboardingCompleted"`
 }
 
 // DefaultConfig returns sensible zero-configuration defaults.

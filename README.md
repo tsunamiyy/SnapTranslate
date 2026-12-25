@@ -44,8 +44,9 @@
 
 ### 4. 现代桌面体验与一键分发
 - **日出/日落主题切换与细腻动效**：采用极简黑曜石高对比配色与自定义 1.75px 线性 SVG 图标，结合 GSAP 弹性导航、分段滑块、开关动效及自适应按钮水波纹；完整支持简体中文 / English 双语实时同步。
+- **首次启动漫游式引导**：初次安装打开即弹出 GSAP 聚光灯交互式 7 步功能导览（兼容开机静默自启，仅在首次显示主窗体时展示），并支持在「设置 → 新手漫游引导」中随时重新打开。
 - **系统托盘与开机静默自启**：关闭主窗口自动最小化到托盘常驻，可在设置中一键开启 Windows 开机自启（`--autostart` 静默驻留托盘不弹窗）。
-- **单文件图形化安装/卸载向导**：无需安装 NSIS 或解压压缩包，发送单个 `SnapTranslate-Setup-1.0.0.exe` 即可一键安装至 `%LocalAppData%\SnapTranslate`（免管理员 UAC 弹窗），自动创建桌面与开始菜单快捷方式，并支持在 Windows「应用和功能」中一键干净卸载。
+- **单文件图形化安装/卸载向导**：无需安装 NSIS 或解压压缩包，发送单个 `SnapTranslate-Setup-1.1.0.exe` 即可一键安装至 `%LocalAppData%\SnapTranslate`（免管理员 UAC 弹窗），自动创建桌面与开始菜单快捷方式，并支持在 Windows「应用和功能」中一键干净卸载。
 
 ---
 
@@ -156,7 +157,7 @@ snap-translate/
 
 ### 方式一：普通用户直接安装使用（推荐）
 
-前往本仓库的 **[Releases](../../releases)** 页面下载单文件安装程序 **`SnapTranslate-Setup-1.0.0.exe`**（~15.5 MB）：
+前往本仓库的 **[Releases](../../releases)** 页面下载单文件安装程序 **`SnapTranslate-Setup-1.1.0.exe`**（~15.5 MB）：
 
 - 双击即可打开图形化安装向导，一键安装至 `%LocalAppData%\SnapTranslate`，**无需管理员 UAC 权限**。
 - 自动创建桌面与开始菜单快捷方式，安装时可按需勾选「开机自启（静默驻留托盘）」。
@@ -190,7 +191,7 @@ $env:GOFLAGS="-buildvcs=false"; go test -v ./internal/...
 # 5. 编译单文件便携版（输出 build/windows-amd64/SnapTranslate.exe）
 pnpm run build
 
-# 6. 一键打包单文件图形安装/卸载向导（输出 build/SnapTranslate-Setup-1.0.0.exe）
+# 6. 一键打包单文件图形安装/卸载向导（输出 build/SnapTranslate-Setup-1.1.0.exe）
 pnpm run build:setup
 ```
 

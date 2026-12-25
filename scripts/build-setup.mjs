@@ -4,6 +4,8 @@ import path from "node:path";
 import zlib from "node:zlib";
 
 const root = process.cwd();
+const appVersion = "1.1.0";
+const setupFileName = `SnapTranslate-Setup-${appVersion}.exe`;
 const appExe = path.join(root, "build", "windows-amd64", "SnapTranslate.exe");
 const payloadGz = path.join(root, "cmd", "setup", "payload.exe.gz");
 const uiIcon = path.join(root, "cmd", "setup", "ui", "icon.png");
@@ -39,7 +41,7 @@ console.log(
   `      Payload compressed: ${(rawExe.length / 1024 / 1024).toFixed(2)} MB -> ${(gzBuf.length / 1024 / 1024).toFixed(2)} MB`
 );
 
-console.log("[3/4] Compiling standalone SnapTranslate-Setup-1.0.0.exe with app icon...");
+console.log(`[3/4] Compiling standalone ${setupFileName} with app icon...`);
 // Temporarily build cmd/setup via mygo build so it automatically compiles and embeds the Windows .ico resource!
 const origConfig = path.join(root, "mygo.config.ts");
 const backupConfig = path.join(root, ".mygo.config.ts.bak");
@@ -50,7 +52,7 @@ try {
   const setupCfg = {
     name: "SnapTranslate-Setup",
     identifier: "com.learning.snaptranslate.setup",
-    version: "1.0.0",
+    version: appVersion,
     icon: "assets/icon.png",
     main: "./cmd/setup",
     frontendDist: "cmd/setup/ui",
@@ -71,13 +73,13 @@ try {
 }
 
 const builtSetup = path.join(setupStageOut, "windows-amd64", "SnapTranslate-Setup.exe");
-const finalSetup = path.join(root, "build", "SnapTranslate-Setup-1.0.0.exe");
+const finalSetup = path.join(root, "build", setupFileName);
 if (!fs.existsSync(builtSetup)) {
   console.error("Failed to find built setup executable at:", builtSetup);
   process.exit(1);
 }
 
-console.log("[4/4] Finalizing build/SnapTranslate-Setup-1.0.0.exe...");
+console.log(`[4/4] Finalizing build/${setupFileName}...`);
 fs.copyFileSync(builtSetup, finalSetup);
 fs.rmSync(setupStageOut, { recursive: true, force: true });
 fs.rmSync(payloadGz, { force: true });
@@ -86,4 +88,4 @@ fs.rmSync(payloadGz, { force: true });
 fs.rmSync(path.join(root, "build", "windows-amd64", ".mygo-files"), { force: true });
 
 const sizeMB = (fs.statSync(finalSetup).size / 1024 / 1024).toFixed(2);
-console.log(`\n✓ Built single-file installer: build/SnapTranslate-Setup-1.0.0.exe (${sizeMB} MB)`);
+console.log(`\n✓ Built single-file installer: build/${setupFileName} (${sizeMB} MB)`);

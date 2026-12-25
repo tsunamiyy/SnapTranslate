@@ -318,6 +318,14 @@ func (s *Service) SetAutoStart(enabled bool) (bool, error) {
 	return autostart.IsEnabled(), nil
 }
 
+// SetOnboardingCompleted persists whether the first-run guided tour has been completed.
+func (s *Service) SetOnboardingCompleted(completed bool) error {
+	cfg := s.cfgStore.Get()
+	cfg.OnboardingCompleted = completed
+	_, err := s.cfgStore.Save(cfg)
+	return err
+}
+
 // TestLLMConnection sends a quick probe to verify custom OpenAI-compatible API settings.
 func (s *Service) TestLLMConnection(ctx context.Context, cfg config.Config) (string, error) {
 	return s.translator.TestLLM(ctx, cfg)

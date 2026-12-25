@@ -161,6 +161,44 @@ const messages = {
       autoCopy: "翻译完成后自动复制译文到剪贴板",
       autoStart: "开机自动启动（静默常驻系统托盘，不弹窗打扰）",
       configPath: "配置文件位置：",
+      tourTitle: "新手漫游引导",
+      tourDesc: "随时重新打开交互式功能导览，快速回顾截图翻译、悬浮贴图与 AI 引擎设置。",
+      tourBtn: "重新开始引导",
+    },
+    tour: {
+      badge: "新手导览",
+      stepCount: "第 {cur} / {total} 步",
+      skip: "跳过",
+      prev: "上一步",
+      next: "下一步",
+      finish: "开始使用",
+      kbdHint: "← / → 切换 · Esc 退出",
+      welcomePill1: "零配置免 Key",
+      welcomePill2: "3× 原位覆写",
+      welcomePill3: "悬浮置顶贴图",
+      steps: {
+        welcomeTitle: "欢迎使用 SnapTranslate",
+        welcomeDesc:
+          "免费、轻量的 Windows 桌面截图与原位翻译工具。默认搭载 Windows 离线 OCR 与 Bing 国内直连免费翻译，无需配置即可开箱即用。花 20 秒带你快速上手核心功能。",
+        quickToolsTitle: "一键截图、翻译与贴图",
+        quickToolsDesc:
+          "顶部聚合了最常用的截图翻译、常规标注截图、截图贴图，以及剪贴板图片识别和本地图片导入。除了点击按钮，你也可以随时使用快捷键或在任意位置 Ctrl+V / 拖拽图片直接翻译。",
+        langBarTitle: "语种与多引擎即时切换",
+        langBarDesc:
+          "默认「自动检测 → 智能中英互译」，英文自动译中文、中文自动译英文。点击右侧分段开关可在 Bing / 有道 / Google 免费引擎与自定义大模型间一键切换并重译。",
+        workspaceTitle: "双语工作台与原位覆写",
+        workspaceDesc:
+          "截图翻译后会自动生成 3× 高清原位覆写译文图，支持「原位 / 原图 / 左右对比」同步缩放平移查看；也可以直接修改左侧 OCR 原文即时重译，或折叠文本区专注对比图片。",
+        shortcutsTitle: "全局快捷键与系统托盘常驻",
+        shortcutsDesc:
+          "关闭主窗口时软件会自动静默藏入系统托盘，随时按下全局快捷键即可零延迟唤起。截屏框选过程中按 P 可直接贴图、按 T 原位译文、按 C 复制像素色值。",
+        navRailTitle: "历史记录、双语界面与日出日落主题",
+        navRailDesc:
+          "左侧导航可随时回看或搜索近期翻译历史；底部支持一键切换简体中文 / English 界面，以及带有日出/日落过渡动效的浅色与深色模式。",
+        settingsTitle: "进阶 AI 配置与随时重看引导",
+        settingsDesc:
+          "在设置页可自定义快捷键、开启开机静默自启，或按需启用「AI 视觉大模型 OCR」与「OpenAI 兼容文本大模型」。以后如果想再次查看导览，点亮这里的「重新开始引导」即可。",
+      },
     },
     overlay: {
       dragHint: "拖拽框选区域",
@@ -397,6 +435,44 @@ const messages = {
       autoCopy: "Automatically copy translation to clipboard",
       autoStart: "Launch automatically at Windows login (silent system tray mode)",
       configPath: "Config file: ",
+      tourTitle: "Interactive Guided Tour",
+      tourDesc: "Replay the step-by-step walkthrough anytime to revisit capture, pinning, and AI engine options.",
+      tourBtn: "Replay Tour",
+    },
+    tour: {
+      badge: "Guided Tour",
+      stepCount: "Step {cur} of {total}",
+      skip: "Skip",
+      prev: "Back",
+      next: "Next",
+      finish: "Get Started",
+      kbdHint: "← / → Navigate · Esc Close",
+      welcomePill1: "Zero-Key Free",
+      welcomePill2: "3× In-Place",
+      welcomePill3: "Floating Pins",
+      steps: {
+        welcomeTitle: "Welcome to SnapTranslate",
+        welcomeDesc:
+          "A fast, free Windows screenshot and in-place translation studio. Powered by offline Windows OCR and zero-key free engines out of the box—take 20 seconds to explore the essentials.",
+        quickToolsTitle: "Capture, Translate & Pin Actions",
+        quickToolsDesc:
+          "Launch Screenshot Translation, Annotated Capture, Capture-to-Pin, Clipboard OCR, or Local Image import right here—or paste (Ctrl+V) and drag-drop any image straight onto the window.",
+        langBarTitle: "Smart Languages & Instant Engine Switch",
+        langBarDesc:
+          "Auto-detects English ↔ Chinese by default. Flip seamlessly between Bing, Youdao, Google free engines, or your custom OpenAI-compatible LLM anytime.",
+        workspaceTitle: "Bilingual Studio & In-Place Comparison",
+        workspaceDesc:
+          "Screenshots render crisp 3× HiDPI in-place translations with synced zoom & pan. Edit OCR source text to re-translate instantly, or fold the text panes to focus on visual comparison.",
+        shortcutsTitle: "Global Hotkeys & Quiet System Tray",
+        shortcutsDesc:
+          "Closing the window minimizes quietly to the system tray so global shortcuts work from any app. Inside a capture selection, press P to pin, T to translate in place, or C to copy pixel HEX.",
+        navRailTitle: "History, Bilingual UI & Sunrise/Sunset Theme",
+        navRailDesc:
+          "Browse or search recent translations in History, switch UI language between 中文 and English, or enjoy the animated sunrise/sunset Light & Dark theme toggle.",
+        settingsTitle: "Optional AI Models & Replay Anytime",
+        settingsDesc:
+          "Customize global hotkeys, enable silent login auto-start, or expand on-demand Vision OCR and Text LLM settings. Whenever you want a refresher, click Replay Tour right here.",
+      },
     },
     overlay: {
       dragHint: "Drag to select region",
