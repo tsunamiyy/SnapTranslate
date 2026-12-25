@@ -7,7 +7,7 @@ export interface SmartTranslateOptions {
   sourceLang?: string;
   targetLang?: string;
   engineOverride?: string;
-  ocrEngineOverride?: "" | "windows" | "vision";
+  ocrEngineOverride?: "" | "ppocrv6" | "windows" | "rapidocr" | "vision";
   saveToHistory?: boolean;
   focusMain?: boolean;
 }

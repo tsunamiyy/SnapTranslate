@@ -3,5 +3,7 @@ dist/
 build/
 .mygo/
 .setup-build-out/
+vendor-cache/
 cmd/setup/payload.exe.gz
+cmd/setup/rapidocr.tar.gz
 *.exe

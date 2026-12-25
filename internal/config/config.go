@@ -17,8 +17,11 @@ type Config struct {
 	SourceLang string `json:"sourceLang"` // "auto", "en", "zh-CN", "ja", "ko", ...
 	TargetLang string `json:"targetLang"` // "smart", "zh-CN", "en", "ja", "ko", ...
 
-	// OCREngine is "windows" (default, built-in offline OS OCR) or "vision" (multimodal LLM).
-	OCREngine string `json:"ocrEngine"`
+	// OCREngine 可选："ppocrv6"（纯 Go 直调 ONNX + PP-OCRv6）、"windows"（系统离线 OCR）、"rapidocr"、"vision"（AI 视觉大模型）
+	OCREngine     string `json:"ocrEngine"`
+	PPOCRv6Dir    string `json:"ppocrv6Dir"`    // PP-OCRv6 ONNX 引擎目录（留空则自动探测）
+	RapidOCRDir   string `json:"rapidOcrDir"`   // RapidOCR-json.exe 所在目录（留空则自动探测）
+	RapidOCRModel string `json:"rapidOcrModel"` // RapidOCR 模型语种预设："ch-v4" / "en" / "cht" / "ja" / "ko" / "ru" / "ch-v3"
 
 	// Independent Vision LLM configuration (used when OCREngine == "vision").
 	VisionBaseURL         string `json:"visionBaseUrl"`
@@ -54,7 +57,10 @@ func DefaultConfig() Config {
 		ShortcutPin:        "Alt+P",
 		SourceLang:            "auto",
 		TargetLang:            "smart",
-		OCREngine:             "windows",
+		OCREngine:             "ppocrv6",
+		PPOCRv6Dir:            "",
+		RapidOCRDir:           "",
+		RapidOCRModel:         "ch-v4",
 		VisionBaseURL:         "https://open.bigmodel.cn/api/paas/v4",
 		VisionAPIKey:          "",
 		VisionModel:           "glm-4v-flash",
@@ -120,8 +126,11 @@ func mergeDefaults(c Config) Config {
 	if c.TargetLang == "" {
 		c.TargetLang = d.TargetLang
 	}
-	if c.OCREngine != "windows" && c.OCREngine != "vision" {
+	if c.OCREngine != "ppocrv6" && c.OCREngine != "windows" && c.OCREngine != "rapidocr" && c.OCREngine != "vision" {
 		c.OCREngine = d.OCREngine
+	}
+	if c.RapidOCRModel == "" {
+		c.RapidOCRModel = d.RapidOCRModel
 	}
 	if c.VisionBaseURL == "" {
 		c.VisionBaseURL = d.VisionBaseURL

@@ -17,7 +17,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
 	"syscall"
@@ -352,18 +351,8 @@ func (e *Engine) RecognizePNG(ctx context.Context, pngBytes []byte, langHint str
 		})
 	}
 
-	// Sort top-to-bottom, left-to-right.
-	sort.Slice(rawBlocks, func(i, j int) bool {
-		if math.Abs(rawBlocks[i].Y-rawBlocks[j].Y) > math.Min(rawBlocks[i].Height, rawBlocks[j].Height)*0.5 {
-			return rawBlocks[i].Y < rawBlocks[j].Y
-		}
-		return rawBlocks[i].X < rawBlocks[j].X
-	})
-
-	blocks := rawBlocks
-	if mergeParagraphs && len(rawBlocks) > 1 {
-		blocks = mergeAdjacentParagraphs(rawBlocks, img)
-	}
+	// Run Umi-OCR tbpu line/paragraph post-processing (column overlap, indent awareness, smart CJK spacing).
+	blocks := ProcessTextBlocks(rawBlocks, img, mergeParagraphs)
 
 	parts := make([]string, 0, len(blocks))
 	for _, b := range blocks {
@@ -480,59 +469,6 @@ func isCJKOrPunct(r rune) bool {
 		return true
 	}
 	return false
-}
-
-// mergeAdjacentParagraphs groups visually aligned lines into natural paragraph blocks
-// so translations preserve sentence context and in-place overlays look clean.
-func mergeAdjacentParagraphs(lines []TextBlock, img image.Image) []TextBlock {
-	var merged []TextBlock
-	for _, cur := range lines {
-		if len(merged) == 0 {
-			merged = append(merged, cur)
-			continue
-		}
-		last := &merged[len(merged)-1]
-		lastBottom := last.Y + last.Height
-		lineH := last.Height / float64(max(1, last.LineCount))
-		gap := cur.Y - lastBottom
-
-		lastLooksLikeProse := last.Width >= 180 && len([]rune(last.Text)) >= 14
-		sameHeight := cur.Height <= lineH*1.35 && lineH <= cur.Height*1.35
-		closeVertically := gap >= -lineH*0.2 && gap <= lineH*0.45
-		leftAligned := math.Abs(cur.X-last.X) <= math.Max(lineH*1.2, 18)
-		horizontalOverlap := math.Min(last.X+last.Width, cur.X+cur.Width) - math.Max(last.X, cur.X) > math.Min(last.Width, cur.Width)*0.55
-
-		if lastLooksLikeProse && sameHeight && closeVertically && leftAligned && horizontalOverlap {
-			sep := " "
-			if endsWithCJK(last.Text) && startsWithCJK(cur.Text) {
-				sep = ""
-			}
-			last.Text = last.Text + sep + cur.Text
-			minX := math.Min(last.X, cur.X)
-			minY := math.Min(last.Y, cur.Y)
-			maxX := math.Max(last.X+last.Width, cur.X+cur.Width)
-			maxY := math.Max(last.Y+last.Height, cur.Y+cur.Height)
-			last.X = math.Round(minX*10) / 10
-			last.Y = math.Round(minY*10) / 10
-			last.Width = math.Round((maxX-minX)*10) / 10
-			last.Height = math.Round((maxY-minY)*10) / 10
-			last.LineCount++
-			last.BgColor, last.FgColor = capture.SampleBoxColors(img, int(last.X), int(last.Y), int(last.Width), int(last.Height))
-			continue
-		}
-		merged = append(merged, cur)
-	}
-	return merged
-}
-
-func endsWithCJK(s string) bool {
-	rs := []rune(s)
-	return len(rs) > 0 && isCJKOrPunct(rs[len(rs)-1])
-}
-
-func startsWithCJK(s string) bool {
-	rs := []rune(s)
-	return len(rs) > 0 && isCJKOrPunct(rs[0])
 }
 
 func sampleImageCornerColor(img image.Image) color.RGBA {

@@ -37,6 +37,9 @@ export interface Config {
   sourceLang: string;
   targetLang: string;
   ocrEngine: string;
+  ppocrv6Dir: string;
+  rapidOcrDir: string;
+  rapidOcrModel: string;
   visionBaseUrl: string;
   visionApiKey: string;
   visionModel: string;
@@ -68,6 +71,15 @@ export interface HotkeyStatus {
   warnings: string;
 }
 
+export interface PPOCRv6Status {
+  installed: boolean;
+  dir: string;
+  ortVersion: string;
+  modelTier: string;
+  dictCount: number;
+  message: string;
+}
+
 /** PinRequest opens an always-on-top floating pin window on the desktop. */
 export interface PinRequest {
   imageDataUrl: string;
@@ -93,6 +105,24 @@ export interface PinState {
   translatedText: string;
   viewMode: string;
   opacity: number;
+}
+
+export interface RapidInstallProgress {
+  stage: string;
+  percent: number;
+  downloaded: number;
+  total: number;
+  message: string;
+}
+
+export interface RapidStatus {
+  installed: boolean;
+  exePath: string;
+  dir: string;
+  modelsDir: string;
+  activeModel: string;
+  models: string[];
+  message: string;
 }
 
 /** RetranslateRequest re-translates already extracted text or OCR blocks without re-running OCR. */
@@ -202,8 +232,14 @@ export const Service = {
    * monitor so the crosshair tracks immediately even before the first click on Windows.
    */
   getOverlayCursorPos: bind<[], CursorPos>("Service.GetOverlayCursorPos", () => []),
+  /** GetPPOCRv6Status 检查纯 Go 直调 ONNX Runtime + PP-OCRv6 离线引擎的就绪状态。 */
+  getPPOCRv6Status: bind<[string], PPOCRv6Status>("Service.GetPPOCRv6Status", (dirOverride: string) => [dirOverride]),
   /** GetPinState returns the state of a floating pin window by ID. */
   getPinState: bind<[string], PinState | null>("Service.GetPinState", (id: string) => [id]),
+  /** GetRapidOCRStatus 检查 RapidOCR-json（ONNX + PP-OCRv4）是否已安装以及可用模型状态。 */
+  getRapidOCRStatus: bind<[string, string], RapidStatus>("Service.GetRapidOCRStatus", (dirOverride: string, modelOverride: string) => [dirOverride, modelOverride]),
+  /** InstallRapidOCR 一键下载并解压官方 RapidOCR-json v0.2.0（ONNX + PP-OCRv4）离线包，并通过事件实时推送进度。 */
+  installRapidOCR: bind<[], RapidStatus>("Service.InstallRapidOCR", () => []),
   /**
    * NotifyOverlayReady is called by the overlay page right after painting the captured frame
    * so the window appears instantaneously without any white/black flash.
@@ -218,6 +254,10 @@ export const Service = {
   pickImageFile: bind<[], string>("Service.PickImageFile", () => []),
   /** PickImageFileAndTranslate lets the user pick a local image file and runs OCR + translation. */
   pickImageFileAndTranslate: bind<[], TranslationRecord | null>("Service.PickImageFileAndTranslate", () => []),
+  /** PickPPOCRv6Dir 打开原生目录选择框，让用户指定包含 onnxruntime.dll 与 PP-OCRv6 ONNX 模型的目录。 */
+  pickPPOCRv6Dir: bind<[], PPOCRv6Status>("Service.PickPPOCRv6Dir", () => []),
+  /** PickRapidOCRDir 打开原生目录选择框，让用户指定本地已解压的 RapidOCR-json 目录。 */
+  pickRapidOCRDir: bind<[], RapidStatus>("Service.PickRapidOCRDir", () => []),
   /** PickSaveDir opens a native Windows directory picker for choosing the screenshot save folder. */
   pickSaveDir: bind<[string], string>("Service.PickSaveDir", (currentDir: string) => [currentDir]),
   /** PinFromClipboard reads the image currently on the clipboard and pins it on screen. */
@@ -249,6 +289,10 @@ export const Service = {
   startCapture: bind<[string, boolean], void>("Service.StartCapture", (mode: string, hideMain: boolean) => [mode, hideMain]),
   /** TestLLMConnection sends a quick probe to verify custom OpenAI-compatible API settings. */
   testLLMConnection: bind<[Config], string>("Service.TestLLMConnection", (cfg: Config) => [cfg]),
+  /** TestPPOCRv6 生成一张中英文+代码测试图并实测纯 Go ONNX + PP-OCRv6 的识别效果与耗时。 */
+  testPPOCRv6: bind<[string], string>("Service.TestPPOCRv6", (dirOverride: string) => [dirOverride]),
+  /** TestRapidOCR 生成一张中英文测试图并调用 RapidOCR-json 实测离线识别准确率与耗时。 */
+  testRapidOCR: bind<[string, string], string>("Service.TestRapidOCR", (dirOverride: string, modelOverride: string) => [dirOverride, modelOverride]),
   /** TestVisionConnection verifies the dedicated Vision LLM configuration. */
   testVisionConnection: bind<[Config], string>("Service.TestVisionConnection", (cfg: Config) => [cfg]),
   /** TranslateClipboardImage reads an image from the clipboard and runs OCR + translation. */
@@ -282,4 +326,5 @@ export const events = {
   snapOverlayCapture: event<CaptureSession>("snap:overlay-capture"),
   snapTranslationRecord: event<TranslationRecord>("snap:translation-record"),
   snapNotice: event<AppNotification>("snap:notice"),
+  snapRapidocrProgress: event<RapidInstallProgress>("snap:rapidocr-progress"),
 } as const;

@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo"
 
 	"snap-translate/internal/app"
+	"snap-translate/internal/ocr"
 )
 
 // Typed Go -> Frontend event channels.
@@ -15,6 +16,7 @@ var (
 	OverlayCaptureEvent    = mygo.NewEvent[app.CaptureSession]("snap:overlay-capture")
 	TranslationRecordEvent = mygo.NewEvent[app.TranslationRecord]("snap:translation-record")
 	NoticeEvent            = mygo.NewEvent[app.AppNotification]("snap:notice")
+	RapidProgressEvent     = mygo.NewEvent[ocr.RapidInstallProgress]("snap:rapidocr-progress")
 )
 
 func main() {
@@ -93,6 +95,9 @@ func main() {
 			},
 			func(w *mygo.Window, note app.AppNotification) {
 				_ = NoticeEvent.Emit(w, note)
+			},
+			func(w *mygo.Window, prog ocr.RapidInstallProgress) {
+				_ = RapidProgressEvent.Emit(w, prog)
 			},
 		)
 

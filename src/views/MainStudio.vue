@@ -13,6 +13,9 @@ import {
   Service,
   type Config,
   type HotkeyStatus,
+  type PPOCRv6Status,
+  type RapidInstallProgress,
+  type RapidStatus,
   type TranslationRecord,
 } from "../mygo";
 import { renderInPlaceDataURL } from "../utils/inplaceRenderer";
@@ -403,7 +406,10 @@ const cfg = ref<Config>({
   shortcutPin: "Alt+P",
   sourceLang: "auto",
   targetLang: "smart",
-  ocrEngine: "windows",
+  ocrEngine: "ppocrv6",
+  ppocrv6Dir: "",
+  rapidOcrDir: "",
+  rapidOcrModel: "ch-v4",
   visionBaseUrl: "https://open.bigmodel.cn/api/paas/v4",
   visionApiKey: "",
   visionModel: "glm-4v-flash",
@@ -432,6 +438,130 @@ const testingLLM = ref(false);
 const testLLMOutput = ref("");
 const testingVision = ref(false);
 const testVisionOutput = ref("");
+const ppv6Status = ref<PPOCRv6Status | null>(null);
+const testingPPv6 = ref(false);
+const testPPv6Output = ref("");
+const rapidStatus = ref<RapidStatus | null>(null);
+
+async function refreshPPv6Status() {
+  try {
+    ppv6Status.value = await Service.getPPOCRv6Status(cfg.value.ppocrv6Dir);
+  } catch {
+    ppv6Status.value = null;
+  }
+}
+
+async function pickPPv6Dir() {
+  try {
+    const st = await Service.pickPPOCRv6Dir();
+    ppv6Status.value = st;
+    if (st.installed) {
+      cfg.value.ppocrv6Dir = st.dir;
+      cfg.value.ocrEngine = "ppocrv6";
+      notify("success", t.value.toast.ppv6PickOk);
+    }
+  } catch (err) {
+    notify("error", String(err));
+  }
+}
+
+async function testPPv6() {
+  if (testingPPv6.value) return;
+  testingPPv6.value = true;
+  testPPv6Output.value = "";
+  try {
+    const res = await Service.testPPOCRv6(cfg.value.ppocrv6Dir);
+    testPPv6Output.value = res;
+    notify("success", t.value.toast.ppv6TestOk);
+  } catch (err) {
+    testPPv6Output.value = t.value.settings.testFail + String(err);
+    notify("error", String(err));
+  } finally {
+    testingPPv6.value = false;
+  }
+}
+const installingRapid = ref(false);
+const rapidProgress = ref<RapidInstallProgress | null>(null);
+const testingRapid = ref(false);
+const testRapidOutput = ref("");
+
+const rapidModelOptions = [
+  { value: "ch-v4", label: "简体中文 / 中英混合 (PP-OCRv4 推荐)" },
+  { value: "en", label: "English (PP-OCR)" },
+  { value: "cht", label: "繁體中文 (PP-OCR)" },
+  { value: "ja", label: "日本語 (PP-OCR)" },
+  { value: "ko", label: "한국어 (PP-OCR)" },
+  { value: "ru", label: "Русский (PP-OCR)" },
+  { value: "ch-v3", label: "简体中文 (PP-OCRv3)" },
+];
+
+async function refreshRapidStatus() {
+  try {
+    rapidStatus.value = await Service.getRapidOCRStatus(
+      cfg.value.rapidOcrDir,
+      cfg.value.rapidOcrModel
+    );
+  } catch {
+    rapidStatus.value = null;
+  }
+}
+
+async function installRapidOCR() {
+  if (installingRapid.value) return;
+  installingRapid.value = true;
+  testRapidOutput.value = "";
+  rapidProgress.value = {
+    stage: "downloading",
+    percent: 0,
+    downloaded: 0,
+    total: 0,
+    message: t.value.settings.rapidInstallingBtn,
+  };
+  try {
+    const st = await Service.installRapidOCR();
+    rapidStatus.value = st;
+    if (st.installed) {
+      cfg.value.rapidOcrDir = st.dir;
+      cfg.value.rapidOcrModel = st.activeModel;
+      cfg.value.ocrEngine = "rapidocr";
+      notify("success", t.value.toast.rapidInstallOk);
+    }
+  } catch (err) {
+    notify("error", String(err));
+  } finally {
+    installingRapid.value = false;
+  }
+}
+
+async function pickRapidOCRDir() {
+  try {
+    const st = await Service.pickRapidOCRDir();
+    rapidStatus.value = st;
+    if (st.installed) {
+      cfg.value.rapidOcrDir = st.dir;
+      cfg.value.rapidOcrModel = st.activeModel;
+      notify("success", t.value.toast.rapidPickOk);
+    }
+  } catch (err) {
+    notify("error", String(err));
+  }
+}
+
+async function testRapidOCR() {
+  if (testingRapid.value) return;
+  testingRapid.value = true;
+  testRapidOutput.value = "";
+  try {
+    const res = await Service.testRapidOCR(cfg.value.rapidOcrDir, cfg.value.rapidOcrModel);
+    testRapidOutput.value = res;
+    notify("success", t.value.toast.rapidTestOk);
+  } catch (err) {
+    testRapidOutput.value = t.value.settings.testFail + String(err);
+    notify("error", String(err));
+  } finally {
+    testingRapid.value = false;
+  }
+}
 
 // Smooth GSAP accordion hooks for on-demand AI config drawers
 function onDrawerEnter(el: Element, done: () => void) {
@@ -1026,6 +1156,7 @@ function onSourceKeyDown(e: KeyboardEvent) {
 
 let offRecord: (() => void) | null = null;
 let offNotice: (() => void) | null = null;
+let offRapidProgress: (() => void) | null = null;
 let autoTourTimer: number | null = null;
 let onFirstVisibleForTour: (() => void) | null = null;
 
@@ -1188,13 +1319,17 @@ onMounted(async () => {
   await nextTick();
   animateNavIndicator(activeNav.value, true);
 
-  const [loadedCfg, path, hk, hist] = await Promise.all([
+  const [loadedCfg, path, hk, hist, v6Status, rStatus] = await Promise.all([
     Service.getConfig(),
     Service.getConfigPath(),
     Service.getHotkeyStatus(),
     Service.getHistory(),
+    Service.getPPOCRv6Status(""),
+    Service.getRapidOCRStatus("", ""),
   ]);
   cfg.value = loadedCfg;
+  ppv6Status.value = v6Status;
+  rapidStatus.value = rStatus;
   sourceLang.value = loadedCfg.sourceLang;
   targetLang.value = loadedCfg.targetLang;
   engineChoice.value = normalizeEngine(loadedCfg.engine);
@@ -1222,6 +1357,10 @@ onMounted(async () => {
     const lvl = note.level === "error" || note.level === "success" ? note.level : "info";
     notify(lvl, note.message);
   });
+
+  offRapidProgress = events.snapRapidocrProgress.on((prog) => {
+    rapidProgress.value = prog;
+  });
 });
 
 onUnmounted(() => {
@@ -1232,6 +1371,7 @@ onUnmounted(() => {
   }
   offRecord?.();
   offNotice?.();
+  offRapidProgress?.();
 });
 </script>
 
@@ -1773,7 +1913,22 @@ onUnmounted(() => {
 
             <section class="s-card">
               <h3>{{ t.settings.ocrTitle }}</h3>
-              <div class="engine-grid" :style="{ marginBottom: cfg.ocrEngine === 'vision' ? '14px' : '0' }">
+              <div
+                class="engine-grid"
+                :style="{ marginBottom: cfg.ocrEngine !== 'windows' ? '14px' : '0' }"
+              >
+                <div
+                  class="engine-card ripple-card"
+                  :class="{ active: cfg.ocrEngine === 'ppocrv6' }"
+                  @click="cfg.ocrEngine = 'ppocrv6'; refreshPPv6Status()"
+                >
+                  <div class="ec-title">
+                    <AppIcon name="cpu" :size="15" />
+                    <span>{{ t.settings.ocrPPv6Title }}</span>
+                    <span v-if="ppv6Status?.installed" class="status-pill ready">{{ t.settings.rapidReady }}</span>
+                  </div>
+                  <div class="ec-desc">{{ t.settings.ocrPPv6Desc }}</div>
+                </div>
                 <div
                   class="engine-card ripple-card"
                   :class="{ active: cfg.ocrEngine === 'windows' }"
@@ -1787,6 +1942,21 @@ onUnmounted(() => {
                 </div>
                 <div
                   class="engine-card ripple-card"
+                  :class="{ active: cfg.ocrEngine === 'rapidocr' }"
+                  @click="cfg.ocrEngine = 'rapidocr'; refreshRapidStatus()"
+                >
+                  <div class="ec-title">
+                    <AppIcon name="cpu" :size="15" />
+                    <span>{{ t.settings.ocrRapidTitle }}</span>
+                    <span
+                      v-if="rapidStatus?.installed"
+                      class="status-pill ready"
+                    >{{ t.settings.rapidReady }}</span>
+                  </div>
+                  <div class="ec-desc">{{ t.settings.ocrRapidDesc }}</div>
+                </div>
+                <div
+                  class="engine-card ripple-card"
                   :class="{ active: cfg.ocrEngine === 'vision' }"
                   @click="cfg.ocrEngine = 'vision'"
                 >
@@ -1797,6 +1967,102 @@ onUnmounted(() => {
                   <div class="ec-desc">{{ t.settings.ocrVisionDesc }}</div>
                 </div>
               </div>
+
+              <!-- On-demand Pure Go ONNX + PP-OCRv6 config drawer -->
+              <Transition :css="false" @enter="onDrawerEnter" @leave="onDrawerLeave">
+                <div v-if="cfg.ocrEngine === 'ppocrv6'" class="llm-box">
+                  <div class="rapid-status-row">
+                    <span class="rapid-dot" :class="{ ready: ppv6Status?.installed }" />
+                    <span class="rapid-status-text">
+                      {{ ppv6Status?.installed ? ppv6Status.message : t.settings.ppv6Missing }}
+                    </span>
+                  </div>
+                  <div v-if="ppv6Status?.installed" class="s-field" style="margin-top: 10px">
+                    <span>{{ t.settings.rapidDirLabel }}</span>
+                    <input :value="ppv6Status.dir" class="s-input dir-picker-input" readonly />
+                  </div>
+                  <div class="test-bar" style="margin-top: 12px">
+                    <button
+                      v-if="ppv6Status?.installed"
+                      class="action-btn primary"
+                      :disabled="testingPPv6"
+                      @click="testPPv6"
+                    >
+                      {{ testingPPv6 ? t.settings.ppv6TestingBtn : t.settings.ppv6TestBtn }}
+                    </button>
+                    <button class="action-btn" @click="pickPPv6Dir">
+                      <span>{{ t.settings.ppv6PickBtn }}</span>
+                    </button>
+                    <span v-if="testPPv6Output" class="test-msg">{{ testPPv6Output }}</span>
+                  </div>
+                </div>
+              </Transition>
+
+              <!-- On-demand RapidOCR-json (ONNX + PP-OCRv4) config drawer -->
+              <Transition :css="false" @enter="onDrawerEnter" @leave="onDrawerLeave">
+                <div v-if="cfg.ocrEngine === 'rapidocr'" class="llm-box">
+                  <div class="rapid-status-row">
+                    <span class="rapid-dot" :class="{ ready: rapidStatus?.installed }" />
+                    <span class="rapid-status-text">
+                      {{ rapidStatus?.installed ? rapidStatus.message : t.settings.rapidMissing }}
+                    </span>
+                  </div>
+
+                  <div v-if="installingRapid && rapidProgress" class="rapid-progress-wrap">
+                    <div class="rapid-progress-track">
+                      <div
+                        class="rapid-progress-fill"
+                        :style="{ width: `${Math.max(4, Math.min(100, rapidProgress.percent))}%` }"
+                      />
+                    </div>
+                    <span class="rapid-progress-msg">{{ rapidProgress.message }}</span>
+                  </div>
+
+                  <div v-if="rapidStatus?.installed" class="grid-2" style="margin-top: 10px">
+                    <label class="s-field">
+                      <span>{{ t.settings.rapidModelLabel }}</span>
+                      <select v-model="cfg.rapidOcrModel" class="s-input" @change="refreshRapidStatus">
+                        <option
+                          v-for="opt in rapidModelOptions"
+                          :key="opt.value"
+                          :value="opt.value"
+                          :disabled="rapidStatus.models.length > 0 && !rapidStatus.models.includes(opt.value)"
+                        >
+                          {{ opt.label }}
+                        </option>
+                      </select>
+                    </label>
+                    <div class="s-field">
+                      <span>{{ t.settings.rapidDirLabel }}</span>
+                      <input :value="rapidStatus.dir" class="s-input dir-picker-input" readonly />
+                    </div>
+                  </div>
+
+                  <div class="test-bar" style="margin-top: 12px">
+                    <button
+                      v-if="!rapidStatus?.installed"
+                      class="action-btn primary"
+                      :disabled="installingRapid"
+                      @click="installRapidOCR"
+                    >
+                      <AppIcon name="download" :size="14" />
+                      <span>{{ installingRapid ? t.settings.rapidInstallingBtn : t.settings.rapidInstallBtn }}</span>
+                    </button>
+                    <button
+                      v-if="rapidStatus?.installed"
+                      class="action-btn"
+                      :disabled="testingRapid"
+                      @click="testRapidOCR"
+                    >
+                      {{ testingRapid ? t.settings.rapidTestingBtn : t.settings.rapidTestBtn }}
+                    </button>
+                    <button class="action-btn" :disabled="installingRapid" @click="pickRapidOCRDir">
+                      <span>{{ t.settings.rapidPickBtn }}</span>
+                    </button>
+                    <span v-if="testRapidOutput" class="test-msg">{{ testRapidOutput }}</span>
+                  </div>
+                </div>
+              </Transition>
 
               <!-- On-demand Vision LLM config drawer (only shown when AI Vision OCR is selected) -->
               <Transition :css="false" @enter="onDrawerEnter" @leave="onDrawerLeave">
@@ -3275,6 +3541,64 @@ onUnmounted(() => {
 
 .engine-card.span-2 {
   grid-column: span 2;
+}
+
+.status-pill.ready {
+  margin-left: auto;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.rapid-status-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--text-sub);
+}
+
+.rapid-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #f59e0b;
+  flex-shrink: 0;
+}
+
+.rapid-dot.ready {
+  background: #10b981;
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.16);
+}
+
+.rapid-progress-wrap {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.rapid-progress-track {
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  overflow: hidden;
+}
+
+.rapid-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--text-main);
+  transition: width 0.22s ease;
+}
+
+.rapid-progress-msg {
+  font-size: 11.5px;
+  color: var(--text-muted);
 }
 
 .toggle-row {

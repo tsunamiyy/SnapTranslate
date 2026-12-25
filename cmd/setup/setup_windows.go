@@ -3,6 +3,7 @@
 package main
 
 import (
+	"archive/tar"
 	"bytes"
 	"compress/gzip"
 	"context"
@@ -31,6 +32,9 @@ const (
 
 //go:embed payload.exe.gz
 var embeddedPayloadGZ []byte
+
+//go:embed rapidocr.tar.gz
+var embeddedRapidOCRTarGZ []byte
 
 type SetupInfo struct {
 	Mode          string `json:"mode"` // "install" or "uninstall"
@@ -140,11 +144,22 @@ func (s *SetupService) RunInstall(opts InstallOptions) (SetupResult, error) {
 		return SetupResult{}, fmt.Errorf("创建安装目录失败: %w", err)
 	}
 
-	// 3. Decompress embedded SnapTranslate.exe into target directory.
+	// 3. 解压内嵌主程序 SnapTranslate.exe 到目标目录
 	targetExe := filepath.Join(dir, "SnapTranslate.exe")
 	exeSizeKB, err := extractPayload(targetExe)
 	if err != nil {
 		return SetupResult{}, fmt.Errorf("写入主程序失败: %w", err)
+	}
+
+	// 3.5 若安装包内嵌了离线 OCR 引擎（PP-OCRv6 或 RapidOCR），一并解压到 engines\ 对应子目录
+	if len(embeddedRapidOCRTarGZ) > 64 {
+		engineDir := filepath.Join(dir, "engines")
+		_ = os.RemoveAll(engineDir)
+		engineKB, err := extractTarGz(embeddedRapidOCRTarGZ, engineDir)
+		if err != nil {
+			return SetupResult{}, fmt.Errorf("解压内置离线 OCR 引擎失败: %w", err)
+		}
+		exeSizeKB += engineKB
 	}
 
 	// 4. Copy this installer binary as Uninstall.exe inside the install directory.
@@ -216,8 +231,9 @@ func (s *SetupService) RunUninstall(installDir string) (SetupResult, error) {
 	// Remove Windows Apps & Features Uninstall registry key.
 	_ = registry.DeleteKey(registry.CURRENT_USER, uninstallKey)
 
-	// Remove main executable immediately.
+	// Remove main executable and bundled OCR engines immediately.
 	_ = os.Remove(filepath.Join(dir, "SnapTranslate.exe"))
+	_ = os.RemoveAll(filepath.Join(dir, "engines"))
 
 	// Schedule clean delayed removal of Uninstall.exe & directory after this process exits.
 	scheduleSelfCleanup(dir)
@@ -256,10 +272,70 @@ func extractPayload(destPath string) (uint32, error) {
 	return uint32(max(1, n/1024)), nil
 }
 
+func extractTarGz(raw []byte, destDir string) (uint32, error) {
+	if err := os.MkdirAll(destDir, 0o755); err != nil {
+		return 0, err
+	}
+	gr, err := gzip.NewReader(bytes.NewReader(raw))
+	if err != nil {
+		return 0, err
+	}
+	defer gr.Close()
+
+	tr := tar.NewReader(gr)
+	cleanDest := filepath.Clean(destDir)
+	var totalBytes int64
+
+	for {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return 0, err
+		}
+		rel := filepath.Clean(hdr.Name)
+		if rel == "." || strings.HasPrefix(rel, "..") || filepath.IsAbs(rel) {
+			continue
+		}
+		target := filepath.Join(cleanDest, rel)
+		if !strings.HasPrefix(filepath.Clean(target), cleanDest+string(os.PathSeparator)) {
+			continue
+		}
+
+		switch hdr.Typeflag {
+		case tar.TypeDir:
+			if err := os.MkdirAll(target, 0o755); err != nil {
+				return 0, err
+			}
+		case tar.TypeReg:
+			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+				return 0, err
+			}
+			f, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
+			if err != nil {
+				return 0, err
+			}
+			n, copyErr := io.Copy(f, tr)
+			closeErr := f.Close()
+			if copyErr != nil {
+				return 0, copyErr
+			}
+			if closeErr != nil {
+				return 0, closeErr
+			}
+			totalBytes += n
+		}
+	}
+	return uint32(max(1, totalBytes/1024)), nil
+}
+
 func stopRunningApp() {
-	cmd := exec.Command("taskkill.exe", "/F", "/IM", "SnapTranslate.exe")
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000}
-	_ = cmd.Run()
+	for _, img := range []string{"SnapTranslate.exe", "RapidOCR-json.exe"} {
+		cmd := exec.Command("taskkill.exe", "/F", "/IM", img)
+		cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000}
+		_ = cmd.Run()
+	}
 }
 
 func desktopDir() string {
