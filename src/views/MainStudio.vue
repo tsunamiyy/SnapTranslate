@@ -194,10 +194,11 @@ function switchNav(key: NavKey) {
   });
 }
 
-const imageMode = ref<"inplace" | "original" | "split">("inplace");
+const imageMode = ref<"inplace" | "original" | "split">("original");
 const imageCollapsed = ref(false);
 const textCollapsed = ref(false);
 const imageZoom = ref(1);
+let targetZoom = 1;
 const panX = ref(0);
 const panY = ref(0);
 const isPanning = ref(false);
@@ -207,39 +208,57 @@ const translatorCardRef = ref<HTMLElement | null>(null);
 const translatorBodyRef = ref<HTMLElement | null>(null);
 const imageCardRef = ref<HTMLElement | null>(null);
 
-function applyZoom(next: number) {
+function applyZoom(next: number, immediate = false) {
   const clamped = Math.round(Math.max(0.5, Math.min(4, next)) * 100) / 100;
-  imageZoom.value = clamped;
+  targetZoom = clamped;
+  if (immediate) {
+    gsap.killTweensOf(imageZoom);
+    gsap.killTweensOf(panX);
+    gsap.killTweensOf(panY);
+    imageZoom.value = clamped;
+    if (clamped <= 1) {
+      panX.value = 0;
+      panY.value = 0;
+    }
+    return;
+  }
+
+  gsap.to(imageZoom, {
+    value: clamped,
+    duration: 0.12,
+    ease: "power2.out",
+    overwrite: true,
+  });
   if (clamped <= 1) {
-    panX.value = 0;
-    panY.value = 0;
+    gsap.to(panX, { value: 0, duration: 0.12, ease: "power2.out", overwrite: true });
+    gsap.to(panY, { value: 0, duration: 0.12, ease: "power2.out", overwrite: true });
   }
 }
 
 function zoomIn() {
-  applyZoom(imageZoom.value + 0.25);
+  applyZoom(targetZoom + 0.25);
 }
 
 function zoomOut() {
-  applyZoom(imageZoom.value - 0.25);
+  applyZoom(targetZoom - 0.25);
 }
 
 function resetZoom() {
-  imageZoom.value = 1;
-  panX.value = 0;
-  panY.value = 0;
+  applyZoom(1, true);
 }
 
 function onImageStageWheel(e: WheelEvent) {
   if (!hasImage.value) return;
   e.preventDefault();
   const step = e.deltaY < 0 ? 0.16 : -0.16;
-  applyZoom(imageZoom.value + step);
+  applyZoom(targetZoom + step);
 }
 
 function onViewportPointerDown(e: PointerEvent) {
-  if (e.button !== 0 || imageZoom.value <= 1) return;
+  if (e.button !== 0 || targetZoom <= 1) return;
   isPanning.value = true;
+  gsap.killTweensOf(panX);
+  gsap.killTweensOf(panY);
   panStart.x = e.clientX;
   panStart.y = e.clientY;
   panStart.origX = panX.value;
@@ -258,7 +277,10 @@ function onViewportPointerUp() {
 }
 
 const previewImgTransform = computed(() => {
-  return `translate3d(${panX.value}px, ${panY.value}px, 0) scale(${imageZoom.value})`;
+  const x = Math.round(panX.value * 10) / 10;
+  const y = Math.round(panY.value * 10) / 10;
+  const s = Math.round(imageZoom.value * 1000) / 1000;
+  return `translate(${x}px, ${y}px) scale(${s})`;
 });
 
 async function setTextCollapsed(collapsed: boolean) {
@@ -356,8 +378,8 @@ const topEngineOptions = computed<SegmentOption[]>(() => [
 ]);
 
 const imageModeOptions = computed<SegmentOption[]>(() => [
-  { value: "inplace", label: t.value.studio.inPlaceView, disabled: !hasInPlace.value },
   { value: "original", label: t.value.studio.originalView },
+  { value: "inplace", label: t.value.studio.inPlaceView, disabled: !hasInPlace.value },
   { value: "split", label: t.value.studio.splitView, disabled: !hasInPlace.value },
 ]);
 
@@ -839,6 +861,27 @@ async function toggleAutoStart(next: boolean) {
   }
 }
 
+async function pickSaveDir() {
+  try {
+    const picked = await Service.pickSaveDir(cfg.value.saveDir);
+    if (!picked) return;
+    cfg.value.saveDir = picked;
+    const saved = await Service.saveConfig({ ...cfg.value });
+    cfg.value = saved;
+    notify("success", t.value.toast.saveDirUpdated);
+  } catch (err) {
+    notify("error", String(err));
+  }
+}
+
+async function openSaveDir() {
+  try {
+    await Service.openSaveDir(cfg.value.saveDir);
+  } catch (err) {
+    notify("error", String(err));
+  }
+}
+
 async function saveSettings() {
   savingConfig.value = true;
   try {
@@ -896,14 +939,43 @@ async function testLLM() {
 function onPaste(e: ClipboardEvent) {
   if (activeNav.value !== "translate") return;
   const items = e.clipboardData?.items;
-  if (!items) return;
-  for (const item of items) {
-    if (item.type.startsWith("image/")) {
-      e.preventDefault();
-      const file = item.getAsFile();
-      if (file) void translateDroppedFile(file);
-      return;
+  if (items) {
+    for (const item of items) {
+      if (item.type.startsWith("image/")) {
+        e.preventDefault();
+        const file = item.getAsFile();
+        if (file) void translateDroppedFile(file);
+        return;
+      }
     }
+  }
+
+  const pastedText = e.clipboardData?.getData("text/plain") ?? "";
+  if (!pastedText.trim()) return;
+
+  const target = e.target as HTMLElement | null;
+  const isSourceEditor = target instanceof HTMLTextAreaElement && target.classList.contains("editor-area");
+  const isOtherEditable =
+    !isSourceEditor &&
+    target &&
+    (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable);
+  if (isOtherEditable) return;
+
+  if (isSourceEditor) {
+    // Allow native paste into the textarea, then auto-translate right after v-model updates
+    window.setTimeout(() => {
+      if (sourceInput.value.trim()) {
+        void runTranslate();
+      }
+    }, 0);
+  } else {
+    // Global Ctrl+V anywhere in the translate view: paste into source editor and translate immediately
+    e.preventDefault();
+    currentRecord.value = null;
+    inPlaceDataUrl.value = "";
+    textCollapsed.value = false;
+    sourceInput.value = pastedText;
+    void runTranslate();
   }
 }
 
@@ -1394,7 +1466,6 @@ onUnmounted(() => {
                     <img
                       :src="currentRecord.imageDataUrl"
                       class="preview-img"
-                      :class="{ dragging: isPanning, sharpened: imageZoom > 1.05 }"
                       :style="{ transform: previewImgTransform }"
                       draggable="false"
                     />
@@ -1414,7 +1485,6 @@ onUnmounted(() => {
                     <img
                       :src="inPlaceDataUrl"
                       class="preview-img"
-                      :class="{ dragging: isPanning }"
                       :style="{ transform: previewImgTransform }"
                       draggable="false"
                     />
@@ -1436,7 +1506,6 @@ onUnmounted(() => {
                 <img
                   :src="imageMode === 'inplace' && hasInPlace ? inPlaceDataUrl : currentRecord.imageDataUrl"
                   class="preview-img"
-                  :class="{ dragging: isPanning, sharpened: imageMode === 'original' && imageZoom > 1.05 }"
                   :style="{ transform: previewImgTransform }"
                   draggable="false"
                 />
@@ -1902,10 +1971,18 @@ onUnmounted(() => {
                   </select>
                 </label>
               </div>
-              <label class="s-field" style="margin-top: 10px">
+              <div class="s-field" style="margin-top: 10px">
                 <span>{{ t.settings.saveDir }}</span>
-                <input v-model="cfg.saveDir" class="s-input" />
-              </label>
+                <div class="dir-picker-row">
+                  <input v-model="cfg.saveDir" class="s-input dir-picker-input" />
+                  <button type="button" class="action-btn" @click="pickSaveDir">
+                    <span>{{ t.settings.browseDir }}</span>
+                  </button>
+                  <button type="button" class="action-btn ghost" @click="openSaveDir">
+                    <span>{{ t.settings.openDir }}</span>
+                  </button>
+                </div>
+              </div>
               <div class="check-list">
                 <div class="toggle-row" @click="toggleAutoStart(!cfg.autoStart)">
                   <span>{{ t.settings.autoStart }}</span>
@@ -1952,19 +2029,6 @@ onUnmounted(() => {
     <div v-if="toast" class="toast" :class="toast.level">
       {{ toast.message }}
     </div>
-
-    <!-- Hidden subtle sharpen SVG filter for zoomed raster screenshots -->
-    <svg width="0" height="0" style="position: absolute; pointer-events: none" aria-hidden="true">
-      <defs>
-        <filter id="snap-sharpen">
-          <feConvolveMatrix
-            order="3"
-            preserveAlpha="true"
-            kernelMatrix="0 -0.22 0 -0.22 1.88 -0.22 0 -0.22 0"
-          />
-        </filter>
-      </defs>
-    </svg>
 
     <!-- GSAP Sunrise / Sunset Theme Transition -->
     <ThemeSkyTransition ref="skyTransitionRef" />
@@ -2608,6 +2672,9 @@ onUnmounted(() => {
   align-items: center;
   justify-content: center;
   user-select: none;
+  isolation: isolate;
+  contain: layout paint style;
+  transform: translateZ(0);
 }
 
 .viewport-box.pannable {
@@ -2624,17 +2691,8 @@ onUnmounted(() => {
   object-fit: contain;
   display: block;
   transform-origin: center center;
-  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
-  will-change: transform;
+  backface-visibility: hidden;
   pointer-events: none;
-}
-
-.preview-img.dragging {
-  transition: none;
-}
-
-.preview-img.sharpened {
-  filter: url(#snap-sharpen);
 }
 
 .pan-hint-pill {
@@ -3176,6 +3234,19 @@ onUnmounted(() => {
 .s-input:focus {
   border-color: var(--border-strong);
   box-shadow: 0 0 0 3px var(--accent-ring);
+}
+
+.dir-picker-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.dir-picker-input {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
 }
 
 .warn-banner {

@@ -4,7 +4,7 @@ import path from "node:path";
 import zlib from "node:zlib";
 
 const root = process.cwd();
-const appVersion = "1.1.0";
+const appVersion = "1.1.1";
 const setupFileName = `SnapTranslate-Setup-${appVersion}.exe`;
 const appExe = path.join(root, "build", "windows-amd64", "SnapTranslate.exe");
 const payloadGz = path.join(root, "cmd", "setup", "payload.exe.gz");

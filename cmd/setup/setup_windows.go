@@ -25,7 +25,7 @@ import (
 
 const (
 	appName      = "SnapTranslate"
-	appVersion   = "1.1.0"
+	appVersion   = "1.1.1"
 	uninstallKey = `Software\Microsoft\Windows\CurrentVersion\Uninstall\SnapTranslate`
 )
 

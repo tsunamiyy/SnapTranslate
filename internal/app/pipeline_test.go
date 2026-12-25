@@ -25,7 +25,10 @@ func TestCaptureActiveMonitor(t *testing.T) {
 	if shot.PhysWidth <= 0 || shot.PhysHeight <= 0 || len(shot.PNG) == 0 {
 		t.Fatalf("invalid capture output: %dx%d png=%d", shot.PhysWidth, shot.PhysHeight, len(shot.PNG))
 	}
-	t.Logf("Captured active monitor: %dx%d (scale=%.2f, png=%d bytes)", shot.PhysWidth, shot.PhysHeight, shot.Scale, len(shot.PNG))
+	if len(shot.Windows) == 0 {
+		t.Fatalf("expected at least 1 detected window/monitor rect, got 0")
+	}
+	t.Logf("Captured active monitor: %dx%d (scale=%.2f, windows=%d, png=%d bytes)", shot.PhysWidth, shot.PhysHeight, shot.Scale, len(shot.Windows), len(shot.PNG))
 }
 
 func TestOCRAndFreeTranslatePipeline(t *testing.T) {

@@ -82,10 +82,30 @@ let offscreenSource: HTMLCanvasElement | null = null;
 
 // Selection in physical image pixel coordinates.
 const selection = ref<Rect | null>(null);
+const hoverWindow = ref<Rect | null>(null);
+const pressedHoverWindow = ref<Rect | null>(null);
 const isSelecting = ref(false);
+const dragMoved = ref(false);
 const activeHandle = ref<HandleName | null>(null);
 const dragStart = ref({ x: 0, y: 0 });
 const origSelection = ref<Rect | null>(null);
+
+function detectHoverWindow(px: number, py: number): Rect | null {
+  const wins = session.value?.windows;
+  if (!wins || wins.length === 0) return null;
+  for (const w of wins) {
+    if (px >= w.x && px <= w.x + w.w && py >= w.y && py <= w.y + w.h) {
+      return { x: w.x, y: w.y, w: w.w, h: w.h };
+    }
+  }
+  return null;
+}
+
+const hoverWindowCss = computed(() => {
+  const hw = pressedHoverWindow.value ?? hoverWindow.value;
+  if (!hw || hasValidSelection.value || (isSelecting.value && dragMoved.value)) return null;
+  return physToCssRect(hw);
+});
 
 // Cursor tracking for crosshair & magnifier.
 const cursorCss = ref({ x: -100, y: -100 });
@@ -121,6 +141,7 @@ function startCursorPoll() {
             x: s.physWidth > 0 ? (pos.x / s.physWidth) * window.innerWidth : pos.x,
             y: s.physHeight > 0 ? (pos.y / s.physHeight) * window.innerHeight : pos.y,
           };
+          hoverWindow.value = detectHoverWindow(pos.x, pos.y);
           renderCanvas();
           updateMagnifier();
         }
@@ -317,7 +338,10 @@ const showStyleBar = computed(() => {
 async function loadSession(s: CaptureSession) {
   session.value = s;
   selection.value = null;
+  hoverWindow.value = null;
+  pressedHoverWindow.value = null;
   isSelecting.value = false;
+  dragMoved.value = false;
   activeHandle.value = null;
   activeTool.value = "select";
   annotations.value = [];
@@ -330,7 +354,7 @@ async function loadSession(s: CaptureSession) {
   showInPlaceOverlay.value = false;
   showQuickCard.value = false;
 
-  // Immediately initialize crosshair & magnifier at the exact cursor location from Go
+  // Immediately initialize crosshair, magnifier, and hovered window at the exact cursor location from Go
   const initPx = s.initCursorX ?? Math.round(s.physWidth / 2);
   const initPy = s.initCursorY ?? Math.round(s.physHeight / 2);
   cursorPhys.value = { x: initPx, y: initPy };
@@ -338,6 +362,7 @@ async function loadSession(s: CaptureSession) {
     x: s.physWidth > 0 ? (initPx / s.physWidth) * window.innerWidth : window.innerWidth / 2,
     y: s.physHeight > 0 ? (initPy / s.physHeight) * window.innerHeight : window.innerHeight / 2,
   };
+  hoverWindow.value = detectHoverWindow(initPx, initPy);
 
   const img = await loadImage(s.imageDataUrl);
   sourceImg = img;
@@ -378,14 +403,20 @@ function renderCanvas() {
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   ctx.drawImage(sourceImg, 0, 0, canvas.width, canvas.height);
 
-  // Darken everything outside the selected region.
+  // Darken everything outside the selected (or auto-hovered window) region.
   ctx.save();
   ctx.fillStyle = "rgba(7, 11, 22, 0.52)";
   const sel = selection.value;
-  if (sel && sel.w > 0 && sel.h > 0) {
+  const hasSel = !!(sel && sel.w > 0 && sel.h > 0);
+  const previewWin = !hasSel
+    ? (pressedHoverWindow.value ?? (!isSelecting.value ? hoverWindow.value : null))
+    : null;
+  const brightRect = hasSel ? sel : previewWin;
+
+  if (brightRect && brightRect.w > 0 && brightRect.h > 0) {
     ctx.beginPath();
     ctx.rect(0, 0, canvas.width, canvas.height);
-    ctx.rect(sel.x, sel.y, sel.w, sel.h);
+    ctx.rect(brightRect.x, brightRect.y, brightRect.w, brightRect.h);
     ctx.fill("evenodd");
   } else {
     ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -393,7 +424,7 @@ function renderCanvas() {
   ctx.restore();
 
   // Draw annotations clipped inside selection.
-  if (sel && sel.w > 0 && sel.h > 0) {
+  if (hasSel && sel) {
     ctx.save();
     ctx.beginPath();
     ctx.rect(sel.x, sel.y, sel.w, sel.h);
@@ -440,19 +471,36 @@ function renderCanvas() {
       ctx.strokeRect(pt.x - hs / 2, pt.y - hs / 2, hs, hs);
     }
     ctx.restore();
-  } else if (cursorPhys.value.x >= 0 && cursorPhys.value.y >= 0) {
-    // Full-screen crosshair lines before selection begins.
-    ctx.save();
-    ctx.strokeStyle = "rgba(56, 189, 248, 0.72)";
-    ctx.lineWidth = Math.max(1, cssScaleX.value);
-    ctx.setLineDash([6 * cssScaleX.value, 4 * cssScaleX.value]);
-    ctx.beginPath();
-    ctx.moveTo(cursorPhys.value.x, 0);
-    ctx.lineTo(cursorPhys.value.x, canvas.height);
-    ctx.moveTo(0, cursorPhys.value.y);
-    ctx.lineTo(canvas.width, cursorPhys.value.y);
-    ctx.stroke();
-    ctx.restore();
+  } else {
+    // Draw crisp highlight frame around auto-detected window under cursor.
+    if (previewWin && previewWin.w > 0 && previewWin.h > 0) {
+      const lw = Math.max(2, cssScaleX.value * 2);
+      ctx.save();
+      ctx.strokeStyle = "#38bdf8";
+      ctx.lineWidth = lw;
+      ctx.strokeRect(
+        previewWin.x + lw / 2,
+        previewWin.y + lw / 2,
+        previewWin.w - lw,
+        previewWin.h - lw
+      );
+      ctx.restore();
+    }
+
+    if (cursorPhys.value.x >= 0 && cursorPhys.value.y >= 0) {
+      // Full-screen crosshair lines before selection begins.
+      ctx.save();
+      ctx.strokeStyle = "rgba(56, 189, 248, 0.55)";
+      ctx.lineWidth = Math.max(1, cssScaleX.value);
+      ctx.setLineDash([6 * cssScaleX.value, 4 * cssScaleX.value]);
+      ctx.beginPath();
+      ctx.moveTo(cursorPhys.value.x, 0);
+      ctx.lineTo(cursorPhys.value.x, canvas.height);
+      ctx.moveTo(0, cursorPhys.value.y);
+      ctx.lineTo(canvas.width, cursorPhys.value.y);
+      ctx.stroke();
+      ctx.restore();
+    }
   }
 }
 
@@ -737,10 +785,15 @@ function onPointerDown(e: PointerEvent) {
     }
   }
 
-  // Start a fresh selection drag.
+  // Start a fresh selection (supports single-click to adopt hovered window OR drag for custom area).
+  const candidateWin = !hasValidSelection.value
+    ? (hoverWindow.value ? { ...hoverWindow.value } : detectHoverWindow(pt.x, pt.y))
+    : null;
   isSelecting.value = true;
+  dragMoved.value = false;
+  pressedHoverWindow.value = candidateWin;
   dragStart.value = pt;
-  selection.value = { x: pt.x, y: pt.y, w: 0, h: 0 };
+  selection.value = null;
   annotations.value = [];
   redoStack.value = [];
   translationRec.value = null;
@@ -770,11 +823,19 @@ function onPointerMove(e: PointerEvent | MouseEvent) {
   }
 
   if (isSelecting.value) {
-    const x = Math.min(dragStart.value.x, pt.x);
-    const y = Math.min(dragStart.value.y, pt.y);
-    const w = Math.abs(pt.x - dragStart.value.x);
-    const h = Math.abs(pt.y - dragStart.value.y);
-    selection.value = { x, y, w, h };
+    const dist = Math.hypot(pt.x - dragStart.value.x, pt.y - dragStart.value.y);
+    const dragThreshold = Math.max(6, cssScaleX.value * 5);
+    if (!dragMoved.value && dist >= dragThreshold) {
+      dragMoved.value = true;
+      pressedHoverWindow.value = null;
+    }
+    if (dragMoved.value) {
+      const x = Math.min(dragStart.value.x, pt.x);
+      const y = Math.min(dragStart.value.y, pt.y);
+      const w = Math.abs(pt.x - dragStart.value.x);
+      const h = Math.abs(pt.y - dragStart.value.y);
+      selection.value = { x, y, w, h };
+    }
     renderCanvas();
     return;
   }
@@ -815,6 +876,7 @@ function onPointerMove(e: PointerEvent | MouseEvent) {
   }
 
   if (!hasValidSelection.value) {
+    hoverWindow.value = detectHoverWindow(pt.x, pt.y);
     renderCanvas();
     updateMagnifier();
   }
@@ -831,10 +893,23 @@ function onPointerUp() {
 
   if (isSelecting.value) {
     isSelecting.value = false;
+    if (
+      !dragMoved.value &&
+      pressedHoverWindow.value &&
+      pressedHoverWindow.value.w >= 8 &&
+      pressedHoverWindow.value.h >= 8
+    ) {
+      // Single click: adopt auto-detected window rect as the active selection!
+      selection.value = { ...pressedHoverWindow.value };
+    }
+    pressedHoverWindow.value = null;
+    dragMoved.value = false;
+
     if (!hasValidSelection.value) {
       selection.value = null;
+      hoverWindow.value = detectHoverWindow(cursorPhys.value.x, cursorPhys.value.y);
     } else if (session.value?.mode === "translate") {
-      // Auto-trigger in-place translation when launched via Alt+T!
+      // Auto-trigger screenshot translation when launched via Alt+T!
       void runInPlaceTranslate();
     } else if (session.value?.mode === "pin") {
       // Auto-pin immediately when launched via Alt+S!
@@ -864,6 +939,7 @@ function onContextMenu(e: MouseEvent) {
     showInPlaceOverlay.value = false;
     showQuickCard.value = false;
     activeTool.value = "select";
+    hoverWindow.value = detectHoverWindow(cursorPhys.value.x, cursorPhys.value.y);
     renderCanvas();
   } else {
     void cancelOverlay();
@@ -1004,15 +1080,12 @@ async function runInPlaceTranslate() {
     });
     if (rec) {
       translationRec.value = rec;
-      if (rec.blocks.length > 0) {
-        showInPlaceOverlay.value = true;
-        showQuickCard.value = true;
-      } else {
-        showInPlaceOverlay.value = false;
-        showQuickCard.value = true;
-        if (!rec.translatedText) {
-          showToast(t.value.overlay.toastNoText);
-        }
+      // Default to keeping the crisp original image visible in the selection while
+      // showing the side translation card; user can click "原位译" (or press T) to overlay.
+      showInPlaceOverlay.value = false;
+      showQuickCard.value = true;
+      if (rec.blocks.length === 0 && !rec.translatedText) {
+        showToast(t.value.overlay.toastNoText);
       }
       renderCanvas();
     }
@@ -1025,6 +1098,10 @@ async function runInPlaceTranslate() {
 }
 
 async function runStudioTranslate() {
+  if (translationRec.value) {
+    await openInMainStudio();
+    return;
+  }
   const baseUrl = exportSelectionDataURL(false);
   if (!baseUrl) return;
   await Service.closeOverlay();
@@ -1113,7 +1190,11 @@ function onKeyDown(e: KeyboardEvent) {
 
   if (e.key.toLowerCase() === "t" && hasValidSelection.value) {
     e.preventDefault();
-    void runInPlaceTranslate();
+    if (translationRec.value) {
+      toggleInPlaceView();
+    } else {
+      void runInPlaceTranslate();
+    }
     return;
   }
 
@@ -1185,6 +1266,19 @@ onUnmounted(() => {
         </div>
         <div class="mag-pos mono">{{ cursorPhys.x }}, {{ cursorPhys.y }}</div>
       </div>
+    </div>
+
+    <!-- Auto-detected window size badge while hovering -->
+    <div
+      v-if="!hasValidSelection && hoverWindow && hoverWindowCss"
+      class="size-badge"
+      :style="{
+        left: `${Math.max(8, Math.round(hoverWindowCss.x))}px`,
+        top: `${Math.max(8, Math.round(hoverWindowCss.y > 34 ? hoverWindowCss.y - 28 : hoverWindowCss.y + 8))}px`,
+      }"
+    >
+      {{ Math.round(hoverWindow.w) }} × {{ Math.round(hoverWindow.h) }}
+      <span class="badge-tag"> · {{ t.overlay.clickToSelect }}</span>
     </div>
 
     <!-- Selection size badge -->
@@ -1291,10 +1385,11 @@ onUnmounted(() => {
         <button
           class="action-btn"
           :disabled="translating"
-          :title="t.overlay.btnStudio"
+          :title="t.overlay.btnStudioTip"
           @click="runStudioTranslate"
         >
-          {{ t.overlay.btnStudio }}
+          <AppIcon name="monitor" :size="14" />
+          <span>{{ t.overlay.btnStudio }}</span>
         </button>
         <button
           class="action-btn"

@@ -9,6 +9,7 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -27,18 +28,19 @@ import (
 
 // CaptureSession describes the frozen full-monitor frame sent to the overlay window.
 type CaptureSession struct {
-	SessionID    string  `json:"sessionId"`
-	Mode         string  `json:"mode"` // "capture", "translate", or "pin"
-	ImageDataURL string  `json:"imageDataUrl"`
-	PhysWidth    int     `json:"physWidth"`
-	PhysHeight   int     `json:"physHeight"`
-	DisplayX     int     `json:"displayX"`
-	DisplayY     int     `json:"displayY"`
-	DisplayW     int     `json:"displayW"`
-	DisplayH     int     `json:"displayH"`
-	InitCursorX  int     `json:"initCursorX"`
-	InitCursorY  int     `json:"initCursorY"`
-	Scale        float64 `json:"scale"`
+	SessionID    string               `json:"sessionId"`
+	Mode         string               `json:"mode"` // "capture", "translate", or "pin"
+	ImageDataURL string               `json:"imageDataUrl"`
+	PhysWidth    int                  `json:"physWidth"`
+	PhysHeight   int                  `json:"physHeight"`
+	DisplayX     int                  `json:"displayX"`
+	DisplayY     int                  `json:"displayY"`
+	DisplayW     int                  `json:"displayW"`
+	DisplayH     int                  `json:"displayH"`
+	InitCursorX  int                  `json:"initCursorX"`
+	InitCursorY  int                  `json:"initCursorY"`
+	Scale        float64              `json:"scale"`
+	Windows      []capture.WindowRect `json:"windows"`
 }
 
 // CursorPos represents the live cursor position relative to the active capture monitor (physical px).
@@ -389,6 +391,7 @@ func (s *Service) StartCapture(mode string, hideMain bool) error {
 		InitCursorX:  shot.CursorX,
 		InitCursorY:  shot.CursorY,
 		Scale:        shot.Scale,
+		Windows:      shot.Windows,
 	}
 
 	s.mu.Lock()
@@ -492,6 +495,44 @@ func (s *Service) CopyImageToClipboard(imageDataURL string) error {
 // CopyTextToClipboard writes UTF-8 text onto the Windows clipboard.
 func (s *Service) CopyTextToClipboard(text string) error {
 	return clipboard.WriteText(text)
+}
+
+// PickSaveDir opens a native Windows directory picker for choosing the screenshot save folder.
+func (s *Service) PickSaveDir(ctx context.Context, currentDir string) (string, error) {
+	dir := strings.TrimSpace(currentDir)
+	if dir == "" {
+		dir = s.cfgStore.Get().SaveDir
+	}
+	if dir != "" {
+		if _, err := os.Stat(dir); err != nil {
+			_ = os.MkdirAll(dir, 0o755)
+		}
+	}
+	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+		Parent:      mygo.CallerWindow(ctx),
+		Title:       "选择截图保存目录",
+		DefaultPath: dir,
+		Directory:   true,
+	})
+	if err != nil || len(paths) == 0 {
+		return "", err
+	}
+	return paths[0], nil
+}
+
+// OpenSaveDir opens the configured screenshot save folder in Windows Explorer.
+func (s *Service) OpenSaveDir(dir string) error {
+	target := strings.TrimSpace(dir)
+	if target == "" {
+		target = s.cfgStore.Get().SaveDir
+	}
+	if target == "" {
+		return errors.New("未设置保存目录")
+	}
+	if err := os.MkdirAll(target, 0o755); err != nil {
+		return err
+	}
+	return exec.Command("explorer.exe", target).Start()
 }
 
 // SaveImageDialog opens a native Windows save dialog and writes the PNG image.

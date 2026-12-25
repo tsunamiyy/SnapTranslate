@@ -26,6 +26,7 @@ export interface CaptureSession {
   initCursorX: number;
   initCursorY: number;
   scale: number;
+  windows: WindowRect[];
 }
 
 export interface Config {
@@ -158,6 +159,14 @@ export interface TranslationRecord {
   blocks: TextBlock[];
 }
 
+export interface WindowRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  title: string;
+}
+
 // ---- Services ----
 
 /** Service is bound to the MyGo frontend and orchestrates windows, OCR, translation, and pins. */
@@ -200,6 +209,8 @@ export const Service = {
    * so the window appears instantaneously without any white/black flash.
    */
   notifyOverlayReady: bind<[string], void>("Service.NotifyOverlayReady", (sessionID: string) => [sessionID]),
+  /** OpenSaveDir opens the configured screenshot save folder in Windows Explorer. */
+  openSaveDir: bind<[string], void>("Service.OpenSaveDir", (dir: string) => [dir]),
   /**
    * PickImageFile reads a local image file and returns its PNG data URL so the frontend
    * can run the bundled PP-OCRv4 engine (or fallback OCR) consistently.
@@ -207,6 +218,8 @@ export const Service = {
   pickImageFile: bind<[], string>("Service.PickImageFile", () => []),
   /** PickImageFileAndTranslate lets the user pick a local image file and runs OCR + translation. */
   pickImageFileAndTranslate: bind<[], TranslationRecord | null>("Service.PickImageFileAndTranslate", () => []),
+  /** PickSaveDir opens a native Windows directory picker for choosing the screenshot save folder. */
+  pickSaveDir: bind<[string], string>("Service.PickSaveDir", (currentDir: string) => [currentDir]),
   /** PinFromClipboard reads the image currently on the clipboard and pins it on screen. */
   pinFromClipboard: bind<[], string>("Service.PinFromClipboard", () => []),
   /** ReadClipboardImageDataURL returns the current clipboard image as a PNG data URL. */

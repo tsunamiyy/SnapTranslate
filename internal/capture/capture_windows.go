@@ -10,14 +10,17 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"sync"
 	"syscall"
+	"unicode/utf16"
 	"unsafe"
 )
 
 var (
-	user32   = syscall.NewLazyDLL("user32.dll")
-	gdi32    = syscall.NewLazyDLL("gdi32.dll")
-	shcore   = syscall.NewLazyDLL("shcore.dll")
+	user32 = syscall.NewLazyDLL("user32.dll")
+	gdi32  = syscall.NewLazyDLL("gdi32.dll")
+	shcore = syscall.NewLazyDLL("shcore.dll")
+	dwmapi = syscall.NewLazyDLL("dwmapi.dll")
 
 	procGetDC                  = user32.NewProc("GetDC")
 	procReleaseDC              = user32.NewProc("ReleaseDC")
@@ -25,6 +28,14 @@ var (
 	procMonitorFromPoint       = user32.NewProc("MonitorFromPoint")
 	procGetMonitorInfoW        = user32.NewProc("GetMonitorInfoW")
 	procGetSystemMetrics       = user32.NewProc("GetSystemMetrics")
+	procEnumWindows            = user32.NewProc("EnumWindows")
+	procIsWindowVisible        = user32.NewProc("IsWindowVisible")
+	procIsIconic               = user32.NewProc("IsIconic")
+	procGetWindowRect          = user32.NewProc("GetWindowRect")
+	procGetWindowLongPtrW      = user32.NewProc("GetWindowLongPtrW")
+	procGetWindowTextW         = user32.NewProc("GetWindowTextW")
+	procGetClassNameW          = user32.NewProc("GetClassNameW")
+	procDwmGetWindowAttribute  = dwmapi.NewProc("DwmGetWindowAttribute")
 	procCreateCompatibleDC     = gdi32.NewProc("CreateCompatibleDC")
 	procDeleteDC               = gdi32.NewProc("DeleteDC")
 	procCreateCompatibleBitmap = gdi32.NewProc("CreateCompatibleBitmap")
@@ -48,7 +59,22 @@ const (
 
 	monitorDefaultToNearest = 2
 	mdtEffectiveDPI         = 0
+
+	dwmwaExtendedFrameBounds = 9
+	dwmwaCloaked             = 14
+	wsExTransparent          = 0x00000020
+	wsExToolWindow           = 0x00000080
+	wsExLayered              = 0x00080000
 )
+
+// WindowRect describes a visible desktop window's physical pixel rect relative to the captured monitor.
+type WindowRect struct {
+	X     int    `json:"x"`
+	Y     int    `json:"y"`
+	W     int    `json:"w"`
+	H     int    `json:"h"`
+	Title string `json:"title"`
+}
 
 type point struct {
 	X, Y int32
@@ -94,8 +120,171 @@ type ScreenShot struct {
 	CursorX    int // Cursor physical X relative to this monitor
 	CursorY    int // Cursor physical Y relative to this monitor
 	Scale      float64
+	Windows    []WindowRect
 	RGBA       *image.RGBA
 	PNG        []byte
+}
+
+var (
+	enumMu     sync.Mutex
+	enumMonX   int
+	enumMonY   int
+	enumMonW   int
+	enumMonH   int
+	enumResult []WindowRect
+	enumCBOnce sync.Once
+	enumCB     uintptr
+)
+
+func winString(buf []uint16, n int) string {
+	if n <= 0 {
+		return ""
+	}
+	if n > len(buf) {
+		n = len(buf)
+	}
+	return string(utf16.Decode(buf[:n]))
+}
+
+func enumWindowsCallback(hwnd uintptr, _ uintptr) uintptr {
+	vis, _, _ := procIsWindowVisible.Call(hwnd)
+	if vis == 0 {
+		return 1
+	}
+	iconic, _, _ := procIsIconic.Call(hwnd)
+	if iconic != 0 {
+		return 1
+	}
+
+	// Skip cloaked UWP / virtual-desktop windows on Windows 10/11.
+	if procDwmGetWindowAttribute.Find() == nil {
+		var cloaked uint32
+		hr, _, _ := procDwmGetWindowAttribute.Call(
+			hwnd,
+			dwmwaCloaked,
+			uintptr(unsafe.Pointer(&cloaked)),
+			unsafe.Sizeof(cloaked),
+		)
+		if hr == 0 && cloaked != 0 {
+			return 1
+		}
+	}
+
+	var clsBuf [128]uint16
+	clsLen, _, _ := procGetClassNameW.Call(hwnd, uintptr(unsafe.Pointer(&clsBuf[0])), uintptr(len(clsBuf)))
+	clsName := winString(clsBuf[:], int(clsLen))
+	switch clsName {
+	case "Progman", "WorkerW", "EdgeUiInputTopWndClass", "NativeHWNDHost",
+		"ApplicationManager_ImmersiveShellWindow", "Windows.UI.Core.CoreWindow",
+		"ForegroundStaging", "MultitaskingViewFrame", "Shell_InputSwitchTopLevelWindow":
+		return 1
+	}
+
+	var titleBuf [128]uint16
+	titleLen, _, _ := procGetWindowTextW.Call(hwnd, uintptr(unsafe.Pointer(&titleBuf[0])), uintptr(len(titleBuf)))
+	title := winString(titleBuf[:], int(titleLen))
+	if title == "SnapTranslate Overlay" {
+		return 1
+	}
+
+	// Check extended styles: skip click-through layered helpers and untitled tool windows.
+	gwlExStyle := ^uintptr(19) // -20
+	exStyle, _, _ := procGetWindowLongPtrW.Call(hwnd, gwlExStyle)
+	if (exStyle&wsExLayered) != 0 && (exStyle&wsExTransparent) != 0 {
+		return 1
+	}
+	if (exStyle&wsExToolWindow) != 0 && title == "" && clsName != "Shell_TrayWnd" {
+		return 1
+	}
+
+	// Prefer DWM extended frame bounds (strips Windows 10/11 invisible shadow borders).
+	var r rect
+	gotBounds := false
+	if procDwmGetWindowAttribute.Find() == nil {
+		hr, _, _ := procDwmGetWindowAttribute.Call(
+			hwnd,
+			dwmwaExtendedFrameBounds,
+			uintptr(unsafe.Pointer(&r)),
+			unsafe.Sizeof(r),
+		)
+		if hr == 0 {
+			gotBounds = true
+		}
+	}
+	if !gotBounds {
+		ok, _, _ := procGetWindowRect.Call(hwnd, uintptr(unsafe.Pointer(&r)))
+		if ok == 0 {
+			return 1
+		}
+	}
+
+	// Clip to target monitor bounds and convert to monitor-relative physical coordinates.
+	left := max(enumMonX, int(r.Left))
+	top := max(enumMonY, int(r.Top))
+	right := min(enumMonX+enumMonW, int(r.Right))
+	bottom := min(enumMonY+enumMonH, int(r.Bottom))
+	w := right - left
+	h := bottom - top
+	if w < 32 || h < 24 {
+		return 1
+	}
+
+	wr := WindowRect{
+		X:     left - enumMonX,
+		Y:     top - enumMonY,
+		W:     w,
+		H:     h,
+		Title: title,
+	}
+
+	// Skip duplicate identical rectangles.
+	for _, existing := range enumResult {
+		if existing.X == wr.X && existing.Y == wr.Y && existing.W == wr.W && existing.H == wr.H {
+			return 1
+		}
+	}
+	enumResult = append(enumResult, wr)
+	return 1
+}
+
+// EnumVisibleWindows returns visible top-level windows intersecting the given monitor
+// in exact Z-order (front-to-back), in monitor-relative physical pixels.
+func EnumVisibleWindows(monX, monY, monW, monH int) []WindowRect {
+	enumCBOnce.Do(func() {
+		enumCB = syscall.NewCallback(enumWindowsCallback)
+	})
+
+	enumMu.Lock()
+	defer enumMu.Unlock()
+
+	enumMonX = monX
+	enumMonY = monY
+	enumMonW = monW
+	enumMonH = monH
+	enumResult = make([]WindowRect, 0, 24)
+
+	_, _, _ = procEnumWindows.Call(enumCB, 0)
+
+	// Append full monitor rect as fallback when hovering empty desktop.
+	if monW > 0 && monH > 0 {
+		hasFull := false
+		for _, r := range enumResult {
+			if r.X == 0 && r.Y == 0 && r.W == monW && r.H == monH {
+				hasFull = true
+				break
+			}
+		}
+		if !hasFull {
+			enumResult = append(enumResult, WindowRect{
+				X: 0, Y: 0, W: monW, H: monH, Title: "",
+			})
+		}
+	}
+
+	out := make([]WindowRect, len(enumResult))
+	copy(out, enumResult)
+	enumResult = nil
+	return out
 }
 
 // CursorPhysicalPos returns the real-time physical pixel coordinates of the system cursor.
@@ -150,6 +339,7 @@ func CaptureActiveMonitor() (*ScreenShot, error) {
 	w := int(mi.RcMonitor.Right - mi.RcMonitor.Left)
 	h := int(mi.RcMonitor.Bottom - mi.RcMonitor.Top)
 
+	windows := EnumVisibleWindows(x, y, w, h)
 	rgba, err := CaptureRect(x, y, w, h)
 	if err != nil {
 		return nil, err
@@ -166,6 +356,7 @@ func CaptureActiveMonitor() (*ScreenShot, error) {
 		CursorX:    max(0, min(w-1, int(pt.X)-x)),
 		CursorY:    max(0, min(h-1, int(pt.Y)-y)),
 		Scale:      scale,
+		Windows:    windows,
 		RGBA:       rgba,
 		PNG:        pngBytes,
 	}, nil
