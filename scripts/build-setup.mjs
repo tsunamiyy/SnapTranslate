@@ -4,11 +4,11 @@ import path from "node:path";
 import zlib from "node:zlib";
 
 const root = process.cwd();
-const appVersion = "1.1.1";
+const appVersion = "1.2.0";
 const setupFileName = `SnapTranslate-Setup-${appVersion}.exe`;
 const appExe = path.join(root, "build", "windows-amd64", "SnapTranslate.exe");
 const payloadGz = path.join(root, "cmd", "setup", "payload.exe.gz");
-const rapidTarGz = path.join(root, "cmd", "setup", "rapidocr.tar.gz");
+const ppocrv6TarGz = path.join(root, "cmd", "setup", "ppocrv6.tar.gz");
 const uiIcon = path.join(root, "cmd", "setup", "ui", "icon.png");
 const appIcon = path.join(root, "assets", "icon.png");
 const setupStageOut = path.join(root, ".setup-build-out");
@@ -26,21 +26,8 @@ function run(cmd, args, extraEnv = {}) {
   }
 }
 
-function findRapidExeDir(dir, depth = 0) {
-  if (!fs.existsSync(dir) || depth > 3) return "";
-  const direct = path.join(dir, "RapidOCR-json.exe");
-  if (fs.existsSync(direct)) return dir;
-  for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
-    if (ent.isDirectory()) {
-      const found = findRapidExeDir(path.join(dir, ent.name), depth + 1);
-      if (found) return found;
-    }
-  }
-  return "";
-}
-
-// 优先打包 vendor-cache/ppocrv6（纯 Go 直调 ONNX + PP-OCRv6），否则回退检查 RapidOCR-json
-function prepareEmbeddedEngine() {
+// 打包 vendor-cache/ppocrv6（纯 Go 直调 ONNX Runtime + PP-OCRv6）供安装器内嵌
+function prepareEmbeddedPPOCRv6() {
   const ppocrv6Dir = path.join(vendorCache, "ppocrv6");
   const hasPPv6 =
     fs.existsSync(path.join(ppocrv6Dir, "onnxruntime.dll")) &&
@@ -49,88 +36,33 @@ function prepareEmbeddedEngine() {
     (fs.existsSync(path.join(ppocrv6Dir, "dict.txt")) ||
       fs.existsSync(path.join(ppocrv6Dir, "rec_inference.yml")));
 
+  if (!hasPPv6) {
+    console.log("      [Info] No local PP-OCRv6 bundle in vendor-cache/ppocrv6/; building slim installer.");
+    fs.writeFileSync(ppocrv6TarGz, Buffer.alloc(0));
+    return false;
+  }
+
   const stageEngines = path.join(vendorCache, "engines-stage");
-
-  if (hasPPv6) {
-    const stageV6 = path.join(stageEngines, "ppocrv6");
-    fs.rmSync(stageEngines, { recursive: true, force: true });
-    fs.mkdirSync(stageV6, { recursive: true });
-
-    for (const f of ["onnxruntime.dll", "det.onnx", "rec.onnx", "dict.txt", "rec_inference.yml"]) {
-      const src = path.join(ppocrv6Dir, f);
-      if (fs.existsSync(src)) {
-        fs.copyFileSync(src, path.join(stageV6, f));
-      }
-    }
-    fs.rmSync(rapidTarGz, { force: true });
-    run("tar.exe", ["-czf", rapidTarGz, "-C", stageEngines, "."]);
-
-    const portableDir = path.join(root, "build", "windows-amd64", "engines", "ppocrv6");
-    fs.rmSync(portableDir, { recursive: true, force: true });
-    fs.cpSync(stageV6, portableDir, { recursive: true });
-
-    const tarMB = (fs.statSync(rapidTarGz).size / 1024 / 1024).toFixed(2);
-    console.log(`      Bundled Pure Go ONNX + PP-OCRv6: ${tarMB} MB (.tar.gz)`);
-    return "PP-OCRv6";
-  }
-
-  const rawExtractDir = path.join(vendorCache, "rapidocr-raw");
-  const slimDir = path.join(stageEngines, "RapidOCR-json");
-  let srcExeDir = findRapidExeDir(vendorCache);
-
-  if (!srcExeDir) {
-    const archive = path.join(vendorCache, "RapidOCR-json_v0.2.0.7z");
-    if (fs.existsSync(archive) && fs.statSync(archive).size > 10 * 1024 * 1024) {
-      console.log("      Extracting vendor-cache/RapidOCR-json_v0.2.0.7z...");
-      fs.rmSync(rawExtractDir, { recursive: true, force: true });
-      fs.mkdirSync(rawExtractDir, { recursive: true });
-      run("tar.exe", ["-xf", archive, "-C", rawExtractDir]);
-      srcExeDir = findRapidExeDir(rawExtractDir);
-    }
-  }
-
-  if (!srcExeDir) {
-    console.log("      [Info] No local PP-OCRv6 or RapidOCR bundle in vendor-cache/; building slim installer.");
-    fs.writeFileSync(rapidTarGz, Buffer.alloc(0));
-    return "NONE";
-  }
-
+  const stageV6 = path.join(stageEngines, "ppocrv6");
   fs.rmSync(stageEngines, { recursive: true, force: true });
-  fs.mkdirSync(path.join(slimDir, "models"), { recursive: true });
+  fs.mkdirSync(stageV6, { recursive: true });
 
-  for (const ent of fs.readdirSync(srcExeDir, { withFileTypes: true })) {
-    if (!ent.isFile()) continue;
-    const lower = ent.name.toLowerCase();
-    if (lower === "rapidocr-json.exe" || lower.endsWith(".dll")) {
-      fs.copyFileSync(path.join(srcExeDir, ent.name), path.join(slimDir, ent.name));
-    }
-  }
-
-  const srcModels = path.join(srcExeDir, "models");
-  const keepModels = [
-    "ch_PP-OCRv4_det_infer.onnx",
-    "ch_PP-OCRv4_rec_infer.onnx",
-    "ch_ppocr_mobile_v2.0_cls_infer.onnx",
-    "ppocr_keys_v1.txt",
-    "config_chinese.txt",
-  ];
-  for (const name of keepModels) {
-    const src = path.join(srcModels, name);
+  for (const f of ["onnxruntime.dll", "det.onnx", "rec.onnx", "dict.txt", "rec_inference.yml"]) {
+    const src = path.join(ppocrv6Dir, f);
     if (fs.existsSync(src)) {
-      fs.copyFileSync(src, path.join(slimDir, "models", name));
+      fs.copyFileSync(src, path.join(stageV6, f));
     }
   }
+  fs.rmSync(ppocrv6TarGz, { force: true });
+  run("tar.exe", ["-czf", ppocrv6TarGz, "-C", stageEngines, "."]);
 
-  fs.rmSync(rapidTarGz, { force: true });
-  run("tar.exe", ["-czf", rapidTarGz, "-C", stageEngines, "."]);
+  const portableDir = path.join(root, "build", "windows-amd64", "engines", "ppocrv6");
+  fs.rmSync(portableDir, { recursive: true, force: true });
+  fs.cpSync(stageV6, portableDir, { recursive: true });
 
-  const portableEngineDir = path.join(root, "build", "windows-amd64", "engines", "RapidOCR-json");
-  fs.rmSync(portableEngineDir, { recursive: true, force: true });
-  fs.cpSync(slimDir, portableEngineDir, { recursive: true });
-
-  const tarMB = (fs.statSync(rapidTarGz).size / 1024 / 1024).toFixed(2);
-  console.log(`      Bundled slim RapidOCR-json (PP-OCRv4): ${tarMB} MB (.tar.gz)`);
-  return "RapidOCR-PP-OCRv4";
+  const tarMB = (fs.statSync(ppocrv6TarGz).size / 1024 / 1024).toFixed(2);
+  console.log(`      Bundled Pure Go ONNX + PP-OCRv6: ${tarMB} MB (.tar.gz)`);
+  return true;
 }
 
 console.log("[1/4] Building main SnapTranslate.exe...");
@@ -141,7 +73,7 @@ if (!fs.existsSync(appExe)) {
   process.exit(1);
 }
 
-console.log("[2/4] Compressing SnapTranslate.exe & preparing embedded offline OCR engine...");
+console.log("[2/4] Compressing SnapTranslate.exe & preparing embedded PP-OCRv6 engine...");
 const rawExe = fs.readFileSync(appExe);
 const gzBuf = zlib.gzipSync(rawExe, { level: zlib.constants.Z_BEST_COMPRESSION });
 fs.writeFileSync(payloadGz, gzBuf);
@@ -149,7 +81,7 @@ fs.copyFileSync(appIcon, uiIcon);
 console.log(
   `      App payload compressed: ${(rawExe.length / 1024 / 1024).toFixed(2)} MB -> ${(gzBuf.length / 1024 / 1024).toFixed(2)} MB`
 );
-const embeddedKind = prepareEmbeddedEngine();
+const hasPPv6 = prepareEmbeddedPPOCRv6();
 
 console.log(`[3/4] Compiling standalone ${setupFileName} with app icon...`);
 const origConfig = path.join(root, "mygo.config.ts");
@@ -192,11 +124,11 @@ console.log(`[4/4] Finalizing build/${setupFileName}...`);
 fs.copyFileSync(builtSetup, finalSetup);
 fs.rmSync(setupStageOut, { recursive: true, force: true });
 fs.rmSync(payloadGz, { force: true });
-fs.rmSync(rapidTarGz, { force: true });
+fs.rmSync(ppocrv6TarGz, { force: true });
 
 fs.rmSync(path.join(root, "build", "windows-amd64", ".mygo-files"), { force: true });
 
 const sizeMB = (fs.statSync(finalSetup).size / 1024 / 1024).toFixed(2);
 console.log(
-  `\n✓ Built single-file installer: build/${setupFileName} (${sizeMB} MB, embedded OCR: ${embeddedKind})`
+  `\n✓ Built single-file installer: build/${setupFileName} (${sizeMB} MB, embedded PP-OCRv6: ${hasPPv6 ? "YES" : "NO"})`
 );

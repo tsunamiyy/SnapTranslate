@@ -12,7 +12,7 @@
   <img alt="License" src="https://img.shields.io/badge/License-MIT-black?style=flat-square" />
 </p>
 
-**SnapTranslate** 是一款面向 Windows 平台的免费开源桌面截图翻译软件，集 **常规区域截图标注**、**截图 OCR 原位覆写翻译**、**多窗口置顶贴图** 与 **AI 视觉/文本大模型增强** 于一体。默认零配置开箱即用，中国大陆网络环境免 Key 直连，同时提供 ~15 MB 单文件图形化安装/卸载向导。
+**SnapTranslate** 是一款面向 Windows 平台的免费开源桌面截图翻译软件，集 **常规区域截图标注**、**截图 OCR 原位覆写翻译**、**多窗口置顶贴图** 与 **AI 视觉/文本大模型增强** 于一体。默认内置 **纯 Go 直调 ONNX Runtime + 百度 PP-OCRv6（50 语种）离线识别引擎** 与 **Bing 国内直连免费翻译**，零配置开箱即用，提供单文件图形化安装/卸载向导。
 
 ---
 
@@ -26,8 +26,9 @@
 - **快捷导出**：`Enter` 或 `Ctrl+C` 一键复制到剪贴板并关闭，支持另存 PNG、`P` 键直接贴图、`T` 键直接原位翻译、`Esc` 或右键取消。
 
 ### 2. 截图 OCR 与原位覆写翻译 (`Alt+T`)
-- **双模式 OCR 识别引擎**：
-  - **Windows 系统离线 OCR（默认）**：后台常驻隐藏 WinRT OCR Worker，毫秒响应、零额外模型体积；内置小图 2× 智能放大、24px 自适应边缘背景留白、中日韩空格清理、菜单项保守分段保护与 16×16 UI 小图标噪点过滤。
+- **三模式 OCR 识别引擎 + Umi-OCR 排版合并**：
+  - **PP-OCRv6 离线引擎（默认，纯 Go 直调 ONNX）**：零 CGO、零外部子进程，纯 Go 通过 `syscall.LazyDLL` 直调微软 `onnxruntime.dll` 推理百度最新 **PP-OCRv6_small**（50 语种统一模型，18,708 字符官方字典），内置 DBNet 检测与桌面小图标防粘连校准 + 纯 Go 移植的 **Umi-OCR v2 `tbpu` 段落/代码合并算法**（同栏投影判断、首行缩进、中日韩/西文空格智能拼接、短菜单项保护），热推理 ~300 ms，安装即开箱可用。
+  - **Windows 系统离线 OCR（轻量备选）**：后台常驻隐藏 WinRT OCR Worker，毫秒响应、极低内存占用；同样享受 Umi-OCR `tbpu` 段落合并与小图标噪点过滤。
   - **AI 视觉大模型 OCR（可选）**：按需展开独立视觉 API 配置（预置智谱 `glm-4v-flash`、硅基流动 `Qwen2.5-VL`、OpenAI `gpt-4o-mini`、本地 Ollama `qwen2.5vl:7b`），支持 **两段式精译**（视觉模型高准确识字 → 任意下游翻译引擎）或一键切换 **视觉一步直译**。
 - **多引擎免费免 Key 翻译 + 自动容灾**：
   - 内置 **Bing 免费翻译（默认，国内直连、原生 1:1 批量映射）**、**有道免费翻译**、**Google 免费翻译**、**MyMemory 免费翻译**，主引擎异常时自动切换兜底。
@@ -46,7 +47,7 @@
 - **日出/日落主题切换与细腻动效**：采用极简黑曜石高对比配色与自定义 1.75px 线性 SVG 图标，结合 GSAP 弹性导航、分段滑块、开关动效及自适应按钮水波纹；完整支持简体中文 / English 双语实时同步。
 - **首次启动漫游式引导**：初次安装打开即弹出 GSAP 聚光灯交互式 7 步功能导览（兼容开机静默自启，仅在首次显示主窗体时展示），并支持在「设置 → 新手漫游引导」中随时重新打开。
 - **系统托盘与开机静默自启**：关闭主窗口自动最小化到托盘常驻，可在设置中一键开启 Windows 开机自启（`--autostart` 静默驻留托盘不弹窗）。
-- **单文件图形化安装/卸载向导**：无需安装 NSIS 或解压压缩包，发送单个 `SnapTranslate-Setup-1.1.1.exe` 即可一键安装至 `%LocalAppData%\SnapTranslate`（免管理员 UAC 弹窗），自动创建桌面与开始菜单快捷方式，并支持在 Windows「应用和功能」中一键干净卸载。
+- **单文件图形化安装/卸载向导**：无需安装 NSIS 或解压压缩包，发送单个 `SnapTranslate-Setup-1.2.0.exe`（已完整内嵌 PP-OCRv6 离线模型与 ONNX Runtime）即可一键安装至 `%LocalAppData%\SnapTranslate`（免管理员 UAC 弹窗），自动创建桌面与开始菜单快捷方式，并支持在 Windows「应用和功能」中一键干净卸载。
 
 ---
 
@@ -76,7 +77,7 @@ flowchart TB
     subgraph Modules["纯 Go 系统与能力模块 internal"]
         Cap["capture - Win32 GDI 物理抓屏与取色"]
         Clip["clipboard - Win32 剪贴板图片与文本"]
-        OCR["ocr - 常驻隐藏 WinRT OCR Worker"]
+        OCR["ocr - 纯 Go ONNX PP-OCRv6 / WinRT / tbpu"]
         Trans["translate - Bing / 有道 / Google / MyMemory / LLM / Vision"]
         Cfg["config - AppData 配置持久化"]
         Auto["autostart - HKCU 注册表静默自启"]
@@ -107,10 +108,12 @@ flowchart LR
     A["全局快捷键 Alt+T"] --> B["Win32 GDI 物理抓屏"]
     B --> C["预热 Overlay 选区裁剪"]
     C --> D{"选择 OCR 引擎"}
-    D -->|Windows 离线 OCR| E["2x 放大与留白 + WinRT 识字"]
+    D -->|PP-OCRv6 默认| E1["纯 Go ONNX DBNet+CTC + tbpu 段落合并"]
+    D -->|Windows 离线 OCR| E2["2x 放大与留白 + WinRT + tbpu"]
     D -->|AI 视觉两段式| F["Vision LLM 纯文本转写"]
     D -->|AI 视觉一步直译| G["Vision LLM 图像直译"]
-    E --> H["选定翻译引擎 Bing / 有道 / Google / LLM"]
+    E1 --> H["选定翻译引擎 Bing / 有道 / Google / LLM"]
+    E2 --> H
     F --> H
     H --> I["边界采样 + 3x 原位覆写渲染"]
     G --> I
@@ -130,7 +133,11 @@ snap-translate/
 │   │   └── pipeline_test.go         # 截屏、OCR、颜色采样与免费翻译端到端测试
 │   ├── capture/capture_windows.go   # 纯 Go Win32 GDI 多屏物理抓屏、光标定位与边框采样
 │   ├── clipboard/clipboard_windows.go # 纯 Go Win32 剪贴板图片/文本读写
-│   ├── ocr/ocr_windows.go           # 常驻隐藏 WinRT OCR 引擎与图像预处理
+│   ├── ocr/
+│   │   ├── ort_windows.go           # 纯 Go (零 CGO) 微软 ONNX Runtime C-API 驱动
+│   │   ├── ppocrv6_windows.go       # 百度 PP-OCRv6 DBNet 检测 + CTC 识别引擎
+│   │   ├── tbpu.go                  # 纯 Go 移植 Umi-OCR v2 段落/行合并算法
+│   │   └── ocr_windows.go           # 常驻隐藏 WinRT OCR 引擎与图像预处理
 │   ├── translate/translate.go       # Bing/有道/Google/MyMemory/OpenAI 文本及视觉大模型客户端
 │   ├── config/config.go             # 配置模型与持久化存储
 │   └── autostart/autostart_windows.go # Windows 开机自启注册表管理
@@ -157,7 +164,7 @@ snap-translate/
 
 ### 方式一：普通用户直接安装使用（推荐）
 
-前往本仓库的 **[Releases](../../releases)** 页面下载单文件安装程序 **`SnapTranslate-Setup-1.1.1.exe`**（~15.5 MB）：
+前往本仓库的 **[Releases](../../releases)** 页面下载单文件安装程序 **`SnapTranslate-Setup-1.2.0.exe`**（~45 MB，已内置 PP-OCRv6 50 语种离线模型与 ONNX Runtime）：
 
 - 双击即可打开图形化安装向导，一键安装至 `%LocalAppData%\SnapTranslate`，**无需管理员 UAC 权限**。
 - 自动创建桌面与开始菜单快捷方式，安装时可按需勾选「开机自启（静默驻留托盘）」。
@@ -191,7 +198,7 @@ $env:GOFLAGS="-buildvcs=false"; go test -v ./internal/...
 # 5. 编译单文件便携版（输出 build/windows-amd64/SnapTranslate.exe）
 pnpm run build
 
-# 6. 一键打包单文件图形安装/卸载向导（输出 build/SnapTranslate-Setup-1.1.1.exe）
+# 6. 一键打包单文件图形安装/卸载向导（输出 build/SnapTranslate-Setup-1.2.0.exe）
 pnpm run build:setup
 ```
 
@@ -212,10 +219,10 @@ pnpm run build:setup
 
 ## 核心优势
 
-1. **极致轻量，零外部依赖**
-   - 基于纯 Go（零 CGO）与系统原生 WebView2，不捆绑 Chromium 内核与动辄上百 MB 的本地 OCR 模型；便携版仅 **~12.7 MB**，单文件安装包仅 **~15.5 MB**，冷启动迅速、托盘常驻内存占用低。
+1. **纯 Go 零 CGO、内置高精 PP-OCRv6 离线识字**
+   - 基于纯 Go（零 CGO）与系统原生 WebView2，不捆绑 Chromium 内核；同时通过纯 Go 直调 `onnxruntime.dll` 内嵌百度最新 **PP-OCRv6**（50 语种）+ Umi-OCR `tbpu` 段落排版算法，无需子进程 IPC 开销，冷启动迅速、中英混排与代码识别极准。
 2. **真免费、开箱即用、国内直连稳定**
-   - 默认采用 **Windows 系统离线 OCR + Bing 免费翻译**，零 API Key、零注册、中国大陆免代理直连；同时内置有道、Google、MyMemory 自动容灾切换，彻底告别「打不开 / 额度用尽」的尴尬。
+   - 默认采用 **PP-OCRv6 离线识字 + Bing 免费翻译**，零 API Key、零注册、中国大陆免代理直连；同时内置 Windows OCR 备选与有道、Google、MyMemory 自动容灾切换，彻底告别「打不开 / 额度用尽」的尴尬。
 3. **高阶 AI 能力按需扩展，灵活解耦**
    - 日常免费引擎清爽无干扰；当需要识别复杂排版、手写体或专业术语时，可随时切换 **AI 视觉大模型 OCR**（支持「视觉精准识字 + 免费翻译」或「视觉一步直译」）以及 **OpenAI 兼容文本大模型**，配置抽屉按需平滑展开。
 4. **面向高分屏与高频工作流的细节打磨**

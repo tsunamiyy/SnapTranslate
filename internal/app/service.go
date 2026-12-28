@@ -60,7 +60,7 @@ type TranslateImageRequest struct {
 	FocusMain      bool   `json:"focusMain"`
 }
 
-// TranslateExtractedRequest accepts blocks already extracted by the bundled offline PP-OCRv4 engine.
+// TranslateExtractedRequest accepts blocks already extracted by an offline OCR engine.
 type TranslateExtractedRequest struct {
 	ImageDataURL   string          `json:"imageDataUrl"`
 	ImageWidth     int             `json:"imageWidth"`
@@ -152,7 +152,6 @@ type Service struct {
 	cfgStore      *config.Store
 	ocrEngine     *ocr.Engine
 	ppocrv6Engine *ocr.PPOCRv6Engine
-	rapidEngine   *ocr.RapidEngine
 	translator    *translate.Service
 
 	mu             sync.RWMutex
@@ -169,10 +168,9 @@ type Service struct {
 	seq            atomic.Uint64
 	quitting       atomic.Bool
 
-	emitOverlay       func(win *mygo.Window, session CaptureSession)
-	emitRecord        func(win *mygo.Window, rec TranslationRecord)
-	emitNotice        func(win *mygo.Window, note AppNotification)
-	emitRapidProgress func(win *mygo.Window, prog ocr.RapidInstallProgress)
+	emitOverlay func(win *mygo.Window, session CaptureSession)
+	emitRecord  func(win *mygo.Window, rec TranslationRecord)
+	emitNotice  func(win *mygo.Window, note AppNotification)
 }
 
 // NewService constructs the core desktop service.
@@ -181,7 +179,6 @@ func NewService() *Service {
 		cfgStore:      config.NewStore(),
 		ocrEngine:     ocr.NewEngine(),
 		ppocrv6Engine: ocr.NewPPOCRv6Engine(),
-		rapidEngine:   ocr.NewRapidEngine(),
 		translator:    translate.NewService(),
 		pins:          make(map[string]*pinEntry),
 	}
@@ -197,7 +194,6 @@ func AttachWindows(
 	emitOverlay func(*mygo.Window, CaptureSession),
 	emitRecord func(*mygo.Window, TranslationRecord),
 	emitNotice func(*mygo.Window, AppNotification),
-	emitRapidProgress func(*mygo.Window, ocr.RapidInstallProgress),
 ) {
 	s.mu.Lock()
 	s.mainWin = mainWin
@@ -205,7 +201,6 @@ func AttachWindows(
 	s.emitOverlay = emitOverlay
 	s.emitRecord = emitRecord
 	s.emitNotice = emitNotice
-	s.emitRapidProgress = emitRapidProgress
 	s.mu.Unlock()
 }
 
@@ -224,7 +219,6 @@ func Shutdown(s *Service) {
 	mygo.GlobalShortcut.UnregisterAll()
 	s.ocrEngine.Close()
 	s.ppocrv6Engine.Close()
-	s.rapidEngine.Close()
 }
 
 // ShowMainWindow brings the main studio window to the foreground.
@@ -417,127 +411,6 @@ $bmp.Dispose()`
 
 	start := time.Now()
 	res, err := s.ppocrv6Engine.RecognizePNG(ctx, raw, dir, true)
-	if err != nil {
-		return "", err
-	}
-	elapsed := time.Since(start).Milliseconds()
-	return fmt.Sprintf("%s (%dms): %s", res.Language, elapsed, strings.TrimSpace(res.Text)), nil
-}
-
-// GetRapidOCRStatus 检查 RapidOCR-json（ONNX + PP-OCRv4）是否已安装以及可用模型状态。
-func (s *Service) GetRapidOCRStatus(dirOverride, modelOverride string) ocr.RapidStatus {
-	cfg := s.cfgStore.Get()
-	dir := strings.TrimSpace(dirOverride)
-	if dir == "" {
-		dir = cfg.RapidOCRDir
-	}
-	model := strings.TrimSpace(modelOverride)
-	if model == "" {
-		model = cfg.RapidOCRModel
-	}
-	return ocr.InspectRapidStatus(dir, model)
-}
-
-// PickRapidOCRDir 打开原生目录选择框，让用户指定本地已解压的 RapidOCR-json 目录。
-func (s *Service) PickRapidOCRDir(ctx context.Context) (ocr.RapidStatus, error) {
-	cfg := s.cfgStore.Get()
-	defaultDir := cfg.RapidOCRDir
-	if defaultDir == "" {
-		defaultDir = ocr.DefaultRapidOCRDir()
-	}
-	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
-		Parent:      mygo.CallerWindow(ctx),
-		Title:       "选择 RapidOCR-json 目录（包含 RapidOCR-json.exe）",
-		DefaultPath: defaultDir,
-		Directory:   true,
-	})
-	if err != nil || len(paths) == 0 {
-		return s.GetRapidOCRStatus("", ""), err
-	}
-	chosen := paths[0]
-	status := ocr.InspectRapidStatus(chosen, cfg.RapidOCRModel)
-	if !status.Installed {
-		return status, errors.New("所选目录中未找到 RapidOCR-json.exe 或 models 文件夹")
-	}
-	cfg.RapidOCRDir = status.Dir
-	cfg.RapidOCRModel = status.ActiveModel
-	_, _ = s.cfgStore.Save(cfg)
-	return status, nil
-}
-
-// InstallRapidOCR 一键下载并解压官方 RapidOCR-json v0.2.0（ONNX + PP-OCRv4）离线包，并通过事件实时推送进度。
-func (s *Service) InstallRapidOCR(ctx context.Context) (ocr.RapidStatus, error) {
-	destDir := ocr.DefaultRapidOCRDir()
-	status, err := ocr.DownloadAndInstallRapidOCR(ctx, destDir, func(prog ocr.RapidInstallProgress) {
-		s.mu.RLock()
-		mainW := s.mainWin
-		emit := s.emitRapidProgress
-		s.mu.RUnlock()
-		if mainW != nil && emit != nil {
-			emit(mainW, prog)
-		}
-	})
-	if err != nil {
-		s.mu.RLock()
-		mainW := s.mainWin
-		emit := s.emitRapidProgress
-		s.mu.RUnlock()
-		if mainW != nil && emit != nil {
-			emit(mainW, ocr.RapidInstallProgress{
-				Stage:   "error",
-				Percent: 0,
-				Message: err.Error(),
-			})
-		}
-		return status, err
-	}
-
-	cfg := s.cfgStore.Get()
-	cfg.RapidOCRDir = status.Dir
-	cfg.RapidOCRModel = status.ActiveModel
-	cfg.OCREngine = "rapidocr"
-	_, _ = s.cfgStore.Save(cfg)
-	return status, nil
-}
-
-// TestRapidOCR 生成一张中英文测试图并调用 RapidOCR-json 实测离线识别准确率与耗时。
-func (s *Service) TestRapidOCR(ctx context.Context, dirOverride, modelOverride string) (string, error) {
-	cfg := s.cfgStore.Get()
-	dir := strings.TrimSpace(dirOverride)
-	if dir == "" {
-		dir = cfg.RapidOCRDir
-	}
-	model := strings.TrimSpace(modelOverride)
-	if model == "" {
-		model = cfg.RapidOCRModel
-	}
-
-	tmpPng := filepath.Join(os.TempDir(), fmt.Sprintf("snap_rapid_test_%d.png", time.Now().UnixNano()))
-	defer os.Remove(tmpPng)
-
-	ps := `$ErrorActionPreference = "Stop"
-Add-Type -AssemblyName System.Drawing
-$bmp = New-Object System.Drawing.Bitmap 520, 120
-$g = [System.Drawing.Graphics]::FromImage($bmp)
-$g.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::AntiAlias
-$g.Clear([System.Drawing.Color]::White)
-$font = New-Object System.Drawing.Font("Microsoft YaHei", [float]22)
-$g.DrawString("SnapTranslate PP-OCRv4 正常", $font, [System.Drawing.Brushes]::Black, 24, 38)
-$g.Dispose()
-$bmp.Save("` + tmpPng + `", [System.Drawing.Imaging.ImageFormat]::Png)
-$bmp.Dispose()`
-	cmd := exec.CommandContext(ctx, "powershell", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", ps)
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000}
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return "", fmt.Errorf("生成测试图失败: %v %s", err, strings.TrimSpace(string(out)))
-	}
-	raw, err := os.ReadFile(tmpPng)
-	if err != nil {
-		return "", err
-	}
-
-	start := time.Now()
-	res, err := s.rapidEngine.RecognizePNG(ctx, raw, dir, model, true)
 	if err != nil {
 		return "", err
 	}
@@ -776,7 +649,7 @@ func (s *Service) SaveImageDialog(ctx context.Context, imageDataURL string, sugg
 }
 
 // PickImageFile reads a local image file and returns its PNG data URL so the frontend
-// can run the bundled PP-OCRv4 engine (or fallback OCR) consistently.
+// can run the active OCR engine consistently.
 func (s *Service) PickImageFile(ctx context.Context) (string, error) {
 	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 		Parent: mygo.CallerWindow(ctx),
@@ -838,7 +711,7 @@ func (s *Service) TranslateClipboardImage(ctx context.Context) (*TranslationReco
 	})
 }
 
-// TranslateExtractedBlocks translates OCR text blocks produced by the bundled offline PP-OCRv4 engine.
+// TranslateExtractedBlocks translates OCR text blocks produced by an offline OCR engine.
 func (s *Service) TranslateExtractedBlocks(ctx context.Context, req TranslateExtractedRequest) (*TranslationRecord, error) {
 	cfg := s.cfgStore.Get()
 	srcLang := req.SourceLang
@@ -852,7 +725,7 @@ func (s *Service) TranslateExtractedBlocks(ctx context.Context, req TranslateExt
 
 	ocrLabel := req.OCRLanguage
 	if ocrLabel == "" {
-		ocrLabel = "PP-OCRv4"
+		ocrLabel = "PP-OCRv6"
 	}
 
 	blocks := make([]ocr.TextBlock, len(req.Blocks))
@@ -1039,15 +912,6 @@ func (s *Service) TranslateImage(ctx context.Context, req TranslateImageRequest)
 		ocrRes, err = s.ppocrv6Engine.RecognizePNG(ctx, pngBytes, cfg.PPOCRv6Dir, cfg.MergeParagraphs)
 		if err != nil {
 			// 若 PP-OCRv6 推理异常，自动平滑回退到 Windows 系统离线 OCR
-			ocrRes, err = s.ocrEngine.RecognizePNG(ctx, pngBytes, srcLang, cfg.MergeParagraphs)
-			if err != nil {
-				return nil, fmt.Errorf("OCR 识别失败: %w", err)
-			}
-		}
-	} else if cfg.OCREngine == "rapidocr" && ocr.InspectRapidStatus(cfg.RapidOCRDir, cfg.RapidOCRModel).Installed {
-		ocrRes, err = s.rapidEngine.RecognizePNG(ctx, pngBytes, cfg.RapidOCRDir, cfg.RapidOCRModel, cfg.MergeParagraphs)
-		if err != nil {
-			// 若 RapidOCR 意外失败，自动平滑回退到 Windows 系统离线 OCR，保证截图翻译不中断
 			ocrRes, err = s.ocrEngine.RecognizePNG(ctx, pngBytes, srcLang, cfg.MergeParagraphs)
 			if err != nil {
 				return nil, fmt.Errorf("OCR 识别失败: %w", err)

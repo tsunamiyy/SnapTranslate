@@ -8,11 +8,9 @@
 将以下文件放入 `vendor-cache/ppocrv6/`（该目录已被 `.gitignore` 忽略，不会污染 Git 仓库）：
 
 - [x] `rec_inference.yml`（百度官方 PP-OCRv6 18,708 字符字典，已就绪）
-- [ ] `det.onnx`（9.42 MB）：下载 [PP-OCRv6_small_det_onnx/inference.onnx](https://huggingface.co/PaddlePaddle/PP-OCRv6_small_det_onnx/resolve/main/inference.onnx) 并重命名为 `det.onnx`
-- [ ] `rec.onnx`（20.18 MB）：下载 [PP-OCRv6_small_rec_onnx/inference.onnx](https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx/resolve/main/inference.onnx) 并重命名为 `rec.onnx`
-- [ ] `onnxruntime.dll`：下载 [onnxruntime-win-x64-1.20.1.zip](https://github.com/microsoft/onnxruntime/releases/download/v1.20.1/onnxruntime-win-x64-1.20.1.zip) 并解压取出 `lib/onnxruntime.dll`
-
-*(可选超轻量档位：`det.onnx` 与 `rec.onnx` 也可替换为 `PP-OCRv6_tiny_det_onnx` 1.70 MB + `PP-OCRv6_tiny_rec_onnx` 4.26 MB，代码自动兼容。)*
+- [x] `det.onnx`（9.42 MB，PP-OCRv6_small_det_onnx）
+- [x] `rec.onnx`（20.18 MB，PP-OCRv6_small_rec_onnx）
+- [x] `onnxruntime.dll`（微软官方 ONNX Runtime v1.20.1 x64）
 
 ### 2. 真机实测 PP-OCRv6 识别精确度与耗时
 ```powershell
@@ -20,10 +18,9 @@ cd d:\Project\learning\snap-translate
 $env:GOFLAGS="-buildvcs=false"
 go test -v ./internal/ocr -run TestPPOCRv6LiveInference
 ```
-- [ ] 核对中英文混排、代码片段、小字与多行自然段识别精确度及单次耗时
-- [ ] 如有需要，微调 `ppocrDetThresh` / `ppocrDetUnclipRatio` / `ctcGreedyDecode`
+- [x] 核对中英文混排、代码片段、小字与多行自然段识别精确度及单次耗时（热推理 ~270–295 ms）
+- [x] 完成 `ppocrDetThresh=0.32` / `expandX=0.72` 桌面图标防粘连校准
 
 ### 3. 全内置单文件安装包构建与新版本发布
-- [ ] 更新版本号（如 `1.2.0`）与 `README.md`
-- [ ] 运行 `pnpm run build:setup` 生成内嵌 PP-OCRv6 的单文件安装程序
-- [ ] 推送新 Tag 并发布 GitHub Release（仅上传单文件安装包）
+- [x] 运行 `pnpm run build:setup` 生成内嵌 PP-OCRv6 的单文件安装程序
+- [x] 如确认升级发布：更新版本号（`1.2.0`）与 `README.md`，推送 Tag 并发布 GitHub Release

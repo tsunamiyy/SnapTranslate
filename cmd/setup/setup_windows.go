@@ -26,15 +26,15 @@ import (
 
 const (
 	appName      = "SnapTranslate"
-	appVersion   = "1.1.1"
+	appVersion   = "1.2.0"
 	uninstallKey = `Software\Microsoft\Windows\CurrentVersion\Uninstall\SnapTranslate`
 )
 
 //go:embed payload.exe.gz
 var embeddedPayloadGZ []byte
 
-//go:embed rapidocr.tar.gz
-var embeddedRapidOCRTarGZ []byte
+//go:embed ppocrv6.tar.gz
+var embeddedPPOCRv6TarGZ []byte
 
 type SetupInfo struct {
 	Mode          string `json:"mode"` // "install" or "uninstall"
@@ -151,13 +151,13 @@ func (s *SetupService) RunInstall(opts InstallOptions) (SetupResult, error) {
 		return SetupResult{}, fmt.Errorf("写入主程序失败: %w", err)
 	}
 
-	// 3.5 若安装包内嵌了离线 OCR 引擎（PP-OCRv6 或 RapidOCR），一并解压到 engines\ 对应子目录
-	if len(embeddedRapidOCRTarGZ) > 64 {
+	// 3.5 若安装包内嵌了纯 Go ONNX + PP-OCRv6 离线引擎，一并解压到 engines\ 对应子目录
+	if len(embeddedPPOCRv6TarGZ) > 64 {
 		engineDir := filepath.Join(dir, "engines")
 		_ = os.RemoveAll(engineDir)
-		engineKB, err := extractTarGz(embeddedRapidOCRTarGZ, engineDir)
+		engineKB, err := extractTarGz(embeddedPPOCRv6TarGZ, engineDir)
 		if err != nil {
-			return SetupResult{}, fmt.Errorf("解压内置离线 OCR 引擎失败: %w", err)
+			return SetupResult{}, fmt.Errorf("解压内置 PP-OCRv6 离线引擎失败: %w", err)
 		}
 		exeSizeKB += engineKB
 	}
@@ -331,11 +331,9 @@ func extractTarGz(raw []byte, destDir string) (uint32, error) {
 }
 
 func stopRunningApp() {
-	for _, img := range []string{"SnapTranslate.exe", "RapidOCR-json.exe"} {
-		cmd := exec.Command("taskkill.exe", "/F", "/IM", img)
-		cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000}
-		_ = cmd.Run()
-	}
+	cmd := exec.Command("taskkill.exe", "/F", "/IM", "SnapTranslate.exe")
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000}
+	_ = cmd.Run()
 }
 
 func desktopDir() string {

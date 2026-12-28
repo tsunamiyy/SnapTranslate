@@ -28,10 +28,10 @@ import (
 //   3. 排版阶段（tbpu）：接入移植自 Umi-OCR 的同行/自然段合并与原位取色算法
 
 const (
-	// PP-OCRv6 官方 inference.yml 标定参数
-	ppocrDetThresh      = 0.20 // DBNet 二值化阈值（官方 PP-OCRv6_small_det 默认 0.2）
-	ppocrDetBoxThresh   = 0.45 // 候选框平均置信度门限（官方默认 0.45）
-	ppocrDetUnclipRatio = 1.40 // 文本框外扩倍率（官方默认 1.4）
+	// PP-OCRv6 标定参数（针对桌面高清截图优化：thresh=0.32 有效隔绝文字旁 UI 图标粘连）
+	ppocrDetThresh      = 0.32 // DBNet 二值化阈值（0.32 可避免文字旁小图标晕影粘连进文本框）
+	ppocrDetBoxThresh   = 0.48 // 候选框平均置信度门限
+	ppocrDetUnclipRatio = 1.45 // 文本框外扩倍率
 	ppocrDetMaxSideLen  = 1280 // 检测阶段最长边上限（平衡高清截图小字精度与速度）
 	ppocrRecImgHeight   = 48   // 识别模型固定输入高度（官方 RecResizeImg: [3, 48, W]）
 	ppocrRecMaxWidth    = 3200 // 识别模型最大动态宽度
@@ -462,8 +462,8 @@ func dbPostProcess(probMap []float32, mapW, mapH, origW, origH int) []image.Rect
 			area := bw * bh
 			perimeter := 2.0 * (bw + bh)
 			expand := (area * ppocrDetUnclipRatio) / perimeter
-			// 水平文本行左右适度收敛一点，避免把相邻列误拉进同一框
-			expandX := expand * 0.85
+			// 水平文本行左右适度外扩，既保证首尾字符不被裁切又防止吞入左侧 UI 图标
+			expandX := expand * 0.72
 			expandY := expand * 0.95
 
 			x1 := int(math.Floor((float64(minX) - expandX) * ratioX))
@@ -696,3 +696,15 @@ func cropRGBA(src *image.RGBA, box image.Rectangle) *image.RGBA {
 
 // makeSampleBGRAForTest 辅助测试（供单元测试校验颜色格式），保持编译无未使用导入。
 var _ = color.RGBA{}
+
+func firstExistingFile(dir string, names ...string) string {
+	for _, n := range names {
+		if n == "" {
+			continue
+		}
+		if st, err := os.Stat(filepath.Join(dir, n)); err == nil && !st.IsDir() {
+			return n
+		}
+	}
+	return ""
+}

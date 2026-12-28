@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestPPOCRv6DictAndCTCDecode(t *testing.T) {
@@ -102,5 +103,44 @@ $bmp.Dispose()`
 	t.Logf("PP-OCRv6 实测输出 (%s, blocks=%d):\n%s", res.Language, len(res.Blocks), res.Text)
 	if !strings.Contains(res.Text, "SnapTranslate") || !strings.Contains(res.Text, "离线识字") {
 		t.Fatalf("PP-OCRv6 识别结果不达标: %q", res.Text)
+	}
+
+	// 实测热缓存二次推理耗时（模型已常驻内存）
+	t0 := time.Now()
+	res2, err := eng.RecognizePNG(context.Background(), raw, dir, false)
+	if err != nil {
+		t.Fatalf("热缓存二次推理失败: %v", err)
+	}
+	t.Logf("热缓存二次推理耗时: %dms (blocks=%d)", time.Since(t0).Milliseconds(), len(res2.Blocks))
+
+	// 测试多行英文长段 + 中文 + 日文 + 符号混排 + tbpu 自然段合并
+	multiImg := filepath.Join(t.TempDir(), "ppocrv6_multi.png")
+	psMulti := `$ErrorActionPreference = "Stop"
+Add-Type -AssemblyName System.Drawing
+$bmp = New-Object System.Drawing.Bitmap 760, 280
+$g = [System.Drawing.Graphics]::FromImage($bmp)
+$g.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::AntiAlias
+$g.Clear([System.Drawing.Color]::White)
+$f = New-Object System.Drawing.Font("Microsoft YaHei", [float]16)
+$g.DrawString("In a Retrieval-Augmented Generation pipeline, long text", $f, [System.Drawing.Brushes]::Black, 20, 20)
+$g.DrawString("is split into chunks so each chunk fits easily into context.", $f, [System.Drawing.Brushes]::Black, 20, 48)
+$g.DrawString("中文与 English 以及 日本語テスト 100% 精准识别。", $f, [System.Drawing.Brushes]::Black, 20, 120)
+$g.DrawString("const ok = (a >= 10 && b !== null) ? true : false;", $f, [System.Drawing.Brushes]::Black, 20, 185)
+$g.Dispose()
+$bmp.Save("` + multiImg + `", [System.Drawing.Imaging.ImageFormat]::Png)
+$bmp.Dispose()`
+	if out, err := exec.Command("powershell", "-NoProfile", "-Command", psMulti).CombinedOutput(); err != nil {
+		t.Fatalf("生成多语种测试图失败: %v %s", err, string(out))
+	}
+	rawMulti, _ := os.ReadFile(multiImg)
+	t1 := time.Now()
+	resMulti, err := eng.RecognizePNG(context.Background(), rawMulti, dir, true)
+	if err != nil {
+		t.Fatalf("多语种测试失败: %v", err)
+	}
+	t.Logf("多语种+tbpu 实测 (%dms, blocks=%d):\n%s", time.Since(t1).Milliseconds(), len(resMulti.Blocks), resMulti.Text)
+	if !strings.Contains(resMulti.Text, "Retrieval-Augmented Generation") ||
+		!strings.Contains(resMulti.Text, "const ok =") {
+		t.Fatalf("多语种/代码识别结果不达标: %q", resMulti.Text)
 	}
 }

@@ -5,5 +5,5 @@ build/
 .setup-build-out/
 vendor-cache/
 cmd/setup/payload.exe.gz
-cmd/setup/rapidocr.tar.gz
+cmd/setup/ppocrv6.tar.gz
 *.exe
